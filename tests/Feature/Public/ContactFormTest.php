@@ -162,4 +162,35 @@ class ContactFormTest extends TestCase
             'message' => 'Body text here.',
         ], $overrides);
     }
+
+    public function test_contact_name_control_characters_are_stripped(): void
+    {
+        Mail::fake();
+        config(['app.contact_email' => 'inbox@example.com']);
+
+        $this->post(route('contact.store'), [
+            'name' => "Eve\r\nBcc: victim@example.com",
+            'email' => 'user@example.com',
+            'message' => 'Hi',
+        ]);
+
+        Mail::assertSent(ContactFormSubmitted::class, fn (ContactFormSubmitted $m) => $m->contactName === 'Eve Bcc: victim@example.com');
+    }
+
+    public function test_contact_post_refused_in_production_without_turnstile(): void
+    {
+        config(['app.contact_email' => 'inbox@example.com', 'services.turnstile.site_key' => null, 'services.turnstile.secret_key' => null]);
+        $this->app['env'] = 'production';
+        $this->withoutMiddleware(\Illuminate\Foundation\Http\Middleware\PreventRequestForgery::class);
+
+        $this->post(route('contact.store'), [
+            'name' => 'A', 'email' => 'a@example.com', 'message' => 'Hi',
+        ])->assertStatus(503);
+    }
+
+    public function test_responses_carry_security_headers(): void
+    {
+        $this->get('/contact')->assertHeader('X-Frame-Options', 'DENY');
+        $this->get('/invite/abc')->assertHeader('Referrer-Policy', 'no-referrer');
+    }
 }

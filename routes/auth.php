@@ -15,4 +15,5 @@ Route::middleware('guest')->group(function (): void {
 
 // Outside the guest group: signed-in users accept directly, guests continue via Xero SSO.
 Volt::route('invite/{token}', 'pages.auth.accept-invitation')
+    ->middleware('throttle:30,1')
     ->name('invitations.accept');

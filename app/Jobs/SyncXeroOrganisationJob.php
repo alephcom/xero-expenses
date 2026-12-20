@@ -126,7 +126,7 @@ class SyncXeroOrganisationJob implements ShouldQueue
 
         $message = match (true) {
             $e === null => __('Sync failed.'),
-            config('app.debug') => $e->getMessage(),
+            config('app.debug') && ! app()->isProduction() => $e->getMessage(),
             default => __('Sync failed. Please try again or contact support.'),
         };
 

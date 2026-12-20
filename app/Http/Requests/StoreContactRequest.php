@@ -12,6 +12,14 @@ class StoreContactRequest extends FormRequest
         return true;
     }
 
+    protected function prepareForValidation(): void
+    {
+        // The name ends up in the Reply-To header, so drop control characters (header injection).
+        if (is_string($this->input('name'))) {
+            $this->merge(['name' => trim((string) preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $this->input('name')))]);
+        }
+    }
+
     /**
      * @return array<string, array<int, mixed>>
      */

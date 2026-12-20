@@ -54,6 +54,7 @@ return [
         'api_base' => 'https://api.xero.com/api.xro/2.0',
         'scopes' => explode(' ', env('XERO_SCOPES', 'offline_access accounting.transactions accounting.contacts accounting.settings')),
         'sso' => [
+            'remember' => filter_var(env('XERO_SSO_REMEMBER', false), FILTER_VALIDATE_BOOLEAN),
             'scopes' => explode(' ', env('XERO_SSO_SCOPES', 'openid profile email')),
             'issuer' => env('XERO_SSO_ISSUER', 'https://identity.xero.com'),
             'jwks_uri' => env('XERO_SSO_JWKS_URI', 'https://identity.xero.com/.well-known/openid-configuration/jwks'),

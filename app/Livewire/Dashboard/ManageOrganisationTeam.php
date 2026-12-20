@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\View\View;
 use Livewire\Component;
 
@@ -124,6 +125,23 @@ class ManageOrganisationTeam extends Component
         return $this->otherAdminCount($organisation, $member->id) >= 1;
     }
 
+    /** Invitation emails (new or resent) one admin may trigger per hour. */
+    private const INVITATION_EMAILS_PER_HOUR = 20;
+
+    /** Stops an admin using the invite form to spam arbitrary addresses. */
+    private function invitationEmailsThrottled(): bool
+    {
+        $key = 'invitation-emails:'.auth()->id();
+        if (RateLimiter::tooManyAttempts($key, self::INVITATION_EMAILS_PER_HOUR)) {
+            $this->addError('team', __('Too many invitation emails sent. Please try again later.'));
+
+            return true;
+        }
+        RateLimiter::hit($key, 3600);
+
+        return false;
+    }
+
     public function sendInvitation(): void
     {
         /** @var User $user */
@@ -143,6 +161,10 @@ class ManageOrganisationTeam extends Component
         }
 
         $this->authorize('invite', $organisation);
+
+        if ($this->invitationEmailsThrottled()) {
+            return;
+        }
 
         $email = $validated['email'];
 
@@ -202,6 +224,10 @@ class ManageOrganisationTeam extends Component
         if ($invitation->accepted_at !== null) {
             $this->addError('team', __('That invitation cannot be resent.'));
 
+            return;
+        }
+
+        if ($this->invitationEmailsThrottled()) {
             return;
         }
 

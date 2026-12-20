@@ -107,7 +107,7 @@ class XeroSsoController extends Controller
             ])->save();
         }
 
-        Auth::login($user, remember: true);
+        Auth::login($user, remember: (bool) config('services.xero.sso.remember'));
         $request->session()->regenerate();
 
         $invitationRedirect = $this->tryCompleteInvitationAfterSso($request, $user);
