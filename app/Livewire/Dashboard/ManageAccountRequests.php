@@ -92,7 +92,15 @@ class ManageAccountRequests extends Component
                 ->notify(new InvitationNotification($plain));
         } catch (\Throwable $e) {
             report($e);
-            $this->addError('requests', __('The invitation was created but the email failed to send. Resend it from Team and invitations below.'));
+
+            // Undo the approval so it can simply be retried from this card.
+            DB::transaction(function () use ($accountRequest, $plain): void {
+                Invitation::query()->where('token_hash', Invitation::hashToken($plain))->delete();
+                AccountRequest::query()->whereKey($accountRequest->id)
+                    ->update(['handled_at' => null, 'decision' => null, 'handled_by' => null]);
+            });
+
+            $this->addError('requests', __('The invitation email failed to send, so the request is still pending. Please try again.'));
 
             return;
         }

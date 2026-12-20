@@ -180,7 +180,7 @@ class AccountRequestApprovalTest extends TestCase
         $this->assertSame('declined', $req->fresh()->decision);
     }
 
-    public function test_failed_invitation_email_keeps_invitation_and_reports_error(): void
+    public function test_failed_invitation_email_reopens_request_for_retry(): void
     {
         [$admin, $org] = $this->adminWithOrg();
         $req = $this->makeRequest();
@@ -191,7 +191,10 @@ class AccountRequestApprovalTest extends TestCase
             ->call('approve', $req->id, (string) $org->id, 'reviewer')
             ->assertHasErrors('requests');
 
-        $this->assertSame(1, Invitation::count());
-        $this->assertSame('approved', $req->fresh()->decision);
+        $this->assertSame(0, Invitation::count());
+        $req->refresh();
+        $this->assertNull($req->handled_at);
+        $this->assertNull($req->decision);
+        $this->assertNull($req->handled_by);
     }
 }
