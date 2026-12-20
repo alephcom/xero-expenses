@@ -94,6 +94,34 @@ class XeroOAuthConnectExistingOrganisationTest extends TestCase
         $this->assertSame('new-refresh', $connection->refresh_token);
     }
 
+    public function test_admin_reconnect_clears_flag_and_retries_reauth_failed_pushes(): void
+    {
+        \Illuminate\Support\Facades\Queue::fake();
+
+        XeroConnection::withoutGlobalScopes()->where('organisation_id', $this->organisation->id)
+            ->update(['reauthorization_required_at' => now()]);
+        \App\Models\LineReview::withoutGlobalScopes()->forceCreate([
+            'organisation_id' => $this->organisation->id, 'source_kind' => 'spend',
+            'parent_transaction_id' => 'p', 'line_item_id' => 'l',
+            'xero_push_error' => \App\Exceptions\XeroReauthorizationRequiredException::MESSAGE,
+        ]);
+        \App\Models\LineReview::withoutGlobalScopes()->forceCreate([
+            'organisation_id' => $this->organisation->id, 'source_kind' => 'spend',
+            'parent_transaction_id' => 'p2', 'line_item_id' => 'l2',
+            'xero_push_error' => 'Some other error',
+        ]);
+
+        $this->connectAs($this->admin);
+
+        $connection = XeroConnection::withoutGlobalScopes()->where('organisation_id', $this->organisation->id)->firstOrFail();
+        $this->assertFalse($connection->needsReauthorization());
+        \Illuminate\Support\Facades\Queue::assertPushed(\App\Jobs\PushLineReviewToXeroJob::class, 1);
+        \Illuminate\Support\Facades\Queue::assertPushed(
+            \App\Jobs\PushLineReviewToXeroJob::class,
+            fn ($j) => $j->parentTransactionId === 'p',
+        );
+    }
+
     protected function tearDown(): void
     {
         Mockery::close();

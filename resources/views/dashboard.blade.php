@@ -41,9 +41,11 @@
                                         @if ($organisation->xeroConnection?->needsReauthorization())
                                             <p class="text-xs text-red-600 mt-1">
                                                 {{ __('The Xero connection has expired. Reconnect Xero to resume syncing.') }}
-                                                @if ($canConnectXero ?? true)
+                                                @can('manageXeroConnection', $organisation)
                                                     <a href="{{ route('xero.redirect') }}" class="underline font-medium">{{ __('Reconnect Xero') }}</a>
-                                                @endif
+                                                @else
+                                                    {{ __('Ask an organisation admin to reconnect.') }}
+                                                @endcan
                                             </p>
                                         @endif
                                         @if ($organisation->last_synced_at)
