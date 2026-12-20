@@ -38,6 +38,14 @@
                                         <p class="text-xs text-gray-500">
                                             {{ __('Your role') }}: {{ $organisation->pivot->role === 'admin' ? __('Admin') : __('Reviewer') }}
                                         </p>
+                                        @if ($organisation->xeroConnection?->needsReauthorization())
+                                            <p class="text-xs text-red-600 mt-1">
+                                                {{ __('The Xero connection has expired. Reconnect Xero to resume syncing.') }}
+                                                @if ($canConnectXero ?? true)
+                                                    <a href="{{ route('xero.redirect') }}" class="underline font-medium">{{ __('Reconnect Xero') }}</a>
+                                                @endif
+                                            </p>
+                                        @endif
                                         @if ($organisation->last_synced_at)
                                             <p class="text-xs text-gray-500 mt-1">{{ __('Last synced') }}: {{ $organisation->last_synced_at->timezone(config('app.timezone'))->toDayDateTimeString() }}</p>
                                         @endif

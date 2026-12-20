@@ -81,6 +81,7 @@ class XeroOAuthController extends Controller
                         'expires_at' => now()->addSeconds((int) ($tokens['expires_in'] ?? 1800)),
                         'token_type' => $tokens['token_type'] ?? 'Bearer',
                         'scopes' => $tokens['scope'] ?? implode(' ', config('services.xero.scopes')),
+                        'reauthorization_required_at' => null,
                     ]
                 );
 
@@ -118,6 +119,7 @@ class XeroOAuthController extends Controller
                     'expires_at' => now()->addSeconds((int) ($tokens['expires_in'] ?? 1800)),
                     'token_type' => $tokens['token_type'] ?? 'Bearer',
                     'scopes' => $tokens['scope'] ?? implode(' ', config('services.xero.scopes')),
+                    'reauthorization_required_at' => null,
                 ]
             );
         }

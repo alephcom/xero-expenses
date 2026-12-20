@@ -2,9 +2,11 @@
 
 namespace App\Services\Xero;
 
+use App\Exceptions\XeroReauthorizationRequiredException;
 use App\Models\Organisation;
 use App\Models\XeroConnection;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
 
 class XeroOAuthService
@@ -92,8 +94,45 @@ class XeroOAuthService
                 return;
             }
 
-            $this->applyRefreshResponse($current, $this->refreshToken($current->refresh_token));
+            try {
+                $payload = $this->refreshToken($current->refresh_token);
+            } catch (RequestException $e) {
+                if ($e->response->json('error') === 'invalid_grant') {
+                    $this->markReauthorizationRequired($current);
+
+                    throw new XeroReauthorizationRequiredException($e);
+                }
+
+                throw $e;
+            }
+
+            $this->applyRefreshResponse($current, $payload);
         });
+    }
+
+    /**
+     * The refresh token is shared by every organisation in the OAuth batch, so flag them all.
+     */
+    private function markReauthorizationRequired(XeroConnection $connection): void
+    {
+        $batchId = Organisation::query()->whereKey($connection->organisation_id)->value('oauth_batch_id');
+
+        $organisationIds = $batchId
+            ? Organisation::query()->where('oauth_batch_id', $batchId)->pluck('id')
+            : collect([$connection->organisation_id]);
+
+        // refresh_token is encrypted with a random IV, so match on the decrypted value in PHP.
+        foreach (
+            XeroConnection::withoutGlobalScopes()
+                ->whereIn('organisation_id', $organisationIds)
+                ->cursor() as $candidate
+        ) {
+            if ($candidate->refresh_token === $connection->refresh_token) {
+                $candidate->forceFill(['reauthorization_required_at' => now()])->save();
+            }
+        }
+
+        $connection->forceFill(['reauthorization_required_at' => now()]);
     }
 
     public function applyRefreshResponse(XeroConnection $connection, array $payload): void
@@ -105,6 +144,7 @@ class XeroOAuthService
         $connection->expires_at = now()->addSeconds((int) ($payload['expires_in'] ?? 1800));
         $connection->token_type = $payload['token_type'] ?? $connection->token_type;
         $connection->scopes = $payload['scope'] ?? $connection->scopes;
+        $connection->reauthorization_required_at = null;
         $connection->save();
 
         $batchId = $connection->organisation->oauth_batch_id;
@@ -131,6 +171,7 @@ class XeroOAuthService
             $peer->expires_at = $expiresAt;
             $peer->token_type = $connection->token_type;
             $peer->scopes = $connection->scopes;
+            $peer->reauthorization_required_at = null;
             $peer->save();
         }
     }
