@@ -106,4 +106,12 @@ class XeroInvalidGrantTest extends TestCase
         (new \App\Jobs\PushLineReviewToXeroJob($org->id, 'spend', 'p', 'l', 3))->handle($writeback);
         $this->assertStringContainsString('reconnect Xero', $review->fresh()->xero_push_error);
     }
+
+    public function test_push_job_created_without_constructor_defaults_retry_counter_to_zero(): void
+    {
+        // Jobs queued before reauthRetries existed unserialize without running the constructor.
+        $job = (new \ReflectionClass(\App\Jobs\PushLineReviewToXeroJob::class))->newInstanceWithoutConstructor();
+
+        $this->assertSame(0, $job->reauthRetries);
+    }
 }

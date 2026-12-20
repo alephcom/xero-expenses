@@ -24,6 +24,12 @@ class PushLineReviewToXeroJob implements ShouldQueue
     /** Bounds re-dispatches after a reconnect race so a persistently failing refresh cannot loop. */
     private const MAX_REAUTH_RETRIES = 3;
 
+    /**
+     * A real property default (not a promoted constructor parameter) so jobs queued before this property
+     * existed, which unserialize without running the constructor, still read 0.
+     */
+    public int $reauthRetries = 0;
+
     /** Releases while another Xero job holds the organisation lock are fine; a real error is not retried. */
     public int $maxExceptions = 1;
 
@@ -32,8 +38,10 @@ class PushLineReviewToXeroJob implements ShouldQueue
         public string $sourceKind,
         public string $parentTransactionId,
         public string $lineItemId,
-        public int $reauthRetries = 0,
-    ) {}
+        int $reauthRetries = 0,
+    ) {
+        $this->reauthRetries = $reauthRetries;
+    }
 
     /**
      * @return array<int, object>
