@@ -22,9 +22,11 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Renderless;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithPagination;
 
@@ -40,25 +42,41 @@ class ExpenseLineReview extends Component
 
     public Organisation $organisation;
 
+    #[Url(as: 'preset', except: '')]
     public string $datePreset = ExpenseReviewDatePresets::LAST_MONTH;
 
+    #[Url(as: 'from', except: '')]
     public string $dateFrom = '';
 
+    #[Url(as: 'to', except: '')]
     public string $dateTo = '';
 
+    #[Url(as: 'link', except: 'all')]
     public string $hasLink = 'all';
 
+    #[Url(as: 'invoice', except: 'all')]
     public string $needsInvoicingFilter = 'all';
 
+    #[Url(as: 'reviewed', except: 'all')]
     public string $reviewedFilter = 'all';
 
+    #[Url(as: 'q', except: '')]
     public string $search = '';
 
+    #[Url(as: 'sort', except: 'occurred_on')]
     public string $sortColumn = 'occurred_on';
 
+    #[Url(as: 'dir', except: 'desc')]
     public string $sortDirection = 'desc';
 
     public ?int $activeSyncRunId = null;
+
+    /**
+     * Bulk-selected lines on the current page, as "source_kind|parent_transaction_id|line_item_id".
+     *
+     * @var list<string>
+     */
+    public array $selected = [];
 
     /** @var list<string> */
     public array $expandedLineKeys = [];
@@ -132,14 +150,65 @@ class ExpenseLineReview extends Component
 
         $raw = request()->cookie($this->filterCookieName());
 
-        if ($raw !== null && $raw !== '' && $this->hydrateFiltersFromCookie($raw)) {
-            $this->hydrateActiveSyncRunFromDatabase();
-
-            return;
+        if ($raw === null || $raw === '' || ! $this->hydrateFiltersFromCookie($raw)) {
+            $this->applyDefaultDateRange();
         }
 
-        $this->applyDefaultDateRange();
+        // Filters in the URL (shared links, back/forward, refresh) take priority over the saved cookie.
+        $this->overlayFiltersFromQuery(request()->query());
         $this->hydrateActiveSyncRunFromDatabase();
+    }
+
+    /**
+     * @param  array<string, mixed>  $query
+     */
+    private function overlayFiltersFromQuery(array $query): void
+    {
+        $str = fn (string $k): ?string => isset($query[$k]) && is_string($query[$k]) ? $query[$k] : null;
+
+        // A link with any filter is a complete description of the view: start from defaults so the
+        // recipient's saved cookie can't leak into filters the sender left at their default.
+        if (array_intersect(['preset', 'from', 'to', 'link', 'invoice', 'reviewed', 'q', 'sort', 'dir'], array_keys($query)) !== []) {
+            $this->hasLink = $this->needsInvoicingFilter = $this->reviewedFilter = 'all';
+            $this->search = '';
+            $this->sortColumn = 'occurred_on';
+            $this->sortDirection = 'desc';
+            $this->applyDefaultDateRange();
+        }
+
+        foreach (['link' => 'hasLink', 'invoice' => 'needsInvoicingFilter', 'reviewed' => 'reviewedFilter'] as $key => $prop) {
+            if (($v = $str($key)) !== null) {
+                $this->{$prop} = $this->coerceTriState($v);
+            }
+        }
+
+        if (($v = $str('q')) !== null) {
+            $this->search = mb_substr($v, 0, 255);
+        }
+
+        if (($v = $str('sort')) !== null) {
+            $this->sortColumn = in_array($v, ExpenseLineReviewListQuery::SORTABLE, true) ? $v : 'occurred_on';
+        }
+
+        if (($v = $str('dir')) !== null) {
+            $this->sortDirection = in_array($v, ['asc', 'desc'], true) ? $v : 'desc';
+        }
+
+        $preset = $str('preset');
+        $from = $str('from');
+        $to = $str('to');
+
+        if ($from !== null && $to !== null
+            && $this->isValidDateString($from) && $this->isValidDateString($to) && $from <= $to) {
+            $this->dateFrom = $from;
+            $this->dateTo = $to;
+            $this->datePreset = $preset !== null && in_array($preset, ExpenseReviewDatePresets::presetKeys(), true)
+                ? $preset
+                : ExpenseReviewDatePresets::CUSTOM;
+        } elseif ($preset !== null && in_array($preset, ExpenseReviewDatePresets::presetKeys(), true)) {
+            $this->datePreset = $preset;
+            [$this->dateFrom, $this->dateTo] = ExpenseReviewDatePresets::rangeFor($preset);
+        }
     }
 
     private function hydrateActiveSyncRunFromDatabase(): void
@@ -640,6 +709,117 @@ class ExpenseLineReview extends Component
         $this->queueXeroWriteback($sourceKind, $parentTransactionId, $lineItemId);
     }
 
+    public function clearSelection(): void
+    {
+        $this->selected = [];
+    }
+
+    public function bulkSetReviewed(bool $value): void
+    {
+        $this->authorize('updateReviews', $this->organisation);
+
+        $lines = $this->resolveSelectedLines();
+        foreach ($lines as [$kind, $parent, $line]) {
+            LineReview::withoutGlobalScopes()->updateOrCreate(
+                [
+                    'organisation_id' => $this->organisation->id,
+                    'source_kind' => $kind,
+                    'parent_transaction_id' => $parent,
+                    'line_item_id' => $line,
+                ],
+                [
+                    'is_reviewed' => $value,
+                    'user_id' => auth()->id(),
+                    'reviewed_at' => now(),
+                ]
+            );
+        }
+
+        $this->selected = [];
+        session()->flash('status', trans_choice(
+            $value ? ':count line marked as reviewed.|:count lines marked as reviewed.' : ':count line marked as not reviewed.|:count lines marked as not reviewed.',
+            count($lines)
+        ));
+    }
+
+    public function bulkSetNeedsInvoicing(bool $value): void
+    {
+        $this->authorize('updateReviews', $this->organisation);
+
+        $updated = 0;
+        $skipped = 0;
+        foreach ($this->resolveSelectedLines() as [$kind, $parent, $line]) {
+            if ($this->billableExpenseLinkIsAllocatedInXeroMirror($parent, $line)) {
+                $skipped++;
+
+                continue;
+            }
+
+            LineReview::withoutGlobalScopes()->updateOrCreate(
+                [
+                    'organisation_id' => $this->organisation->id,
+                    'source_kind' => $kind,
+                    'parent_transaction_id' => $parent,
+                    'line_item_id' => $line,
+                ],
+                [
+                    'needs_invoicing' => $value,
+                    ...($value ? ['xero_billable_link_id' => null] : []),
+                    'user_id' => auth()->id(),
+                    'reviewed_at' => now(),
+                ]
+            );
+
+            PushLineReviewToXeroJob::dispatch($this->organisation->id, $kind, $parent, $line);
+            $updated++;
+        }
+
+        $this->selected = [];
+        if ($updated > 0) {
+            session()->flash('status', trans_choice(':count line updated; changes will be sent to Xero shortly.|:count lines updated; changes will be sent to Xero shortly.', $updated));
+        }
+        if ($skipped > 0) {
+            session()->flash('billable_expense_locked', trans_choice(':count line was skipped because it is already invoiced in Xero.|:count lines were skipped because they are already invoiced in Xero.', $skipped));
+        }
+    }
+
+    /**
+     * Selected keys that are well-formed and exist in this organisation (capped to the page size).
+     *
+     * @return list<array{0: string, 1: string, 2: string}>
+     */
+    private function resolveSelectedLines(): array
+    {
+        $candidates = [];
+        foreach (array_slice(array_unique(array_filter($this->selected, 'is_string')), 0, 100) as $key) {
+            $parts = explode('|', $key);
+            if (count($parts) !== 3
+                || ! in_array($parts[0], [ExpenseLine::SOURCE_SPEND, ExpenseLine::SOURCE_BILL], true)
+                || ! Str::isUuid($parts[1])
+                || ! Str::isUuid($parts[2])) {
+                continue;
+            }
+            $candidates[] = $parts;
+        }
+
+        if ($candidates === []) {
+            return [];
+        }
+
+        $query = ExpenseLine::withoutGlobalScopes()->where('organisation_id', $this->organisation->id)
+            ->where(function ($q) use ($candidates): void {
+                foreach ($candidates as [$kind, $parent, $line]) {
+                    $q->orWhere(fn ($w) => $w->where('source_kind', $kind)
+                        ->where('parent_transaction_id', $parent)
+                        ->where('line_item_id', $line));
+                }
+            });
+
+        return $query->get(['source_kind', 'parent_transaction_id', 'line_item_id'])
+            ->map(fn ($r): array => [(string) $r->source_kind, (string) $r->parent_transaction_id, (string) $r->line_item_id])
+            ->all();
+    }
+
     private function queueXeroWriteback(string $sourceKind, string $parentTransactionId, string $lineItemId): void
     {
         PushLineReviewToXeroJob::dispatch(
@@ -794,11 +974,17 @@ class ExpenseLineReview extends Component
     }
 
     /**
-     * @return array{rows: LengthAwarePaginator}
+     * @return array{rows: LengthAwarePaginator, pageSelectionKeys: list<string>}
      */
     protected function viewData(): array
     {
         $rows = resolve(ExpenseLineReviewListQuery::class)->paginate($this->listCriteria());
+
+        // Bulk updates can empty the last page (e.g. under a "not reviewed" filter); step back to a real page.
+        if ($rows->isEmpty() && $rows->currentPage() > 1) {
+            $this->setPage(max(1, $rows->lastPage()));
+            $rows = resolve(ExpenseLineReviewListQuery::class)->paginate($this->listCriteria());
+        }
 
         $keysOnPage = $rows->getCollection()
             ->map(fn (object $row): string => self::lineItemKey(
@@ -809,8 +995,14 @@ class ExpenseLineReview extends Component
             ->all();
         $this->expandedLineKeys = array_values(array_intersect($this->expandedLineKeys, $keysOnPage));
 
+        $selectionKeysOnPage = $rows->getCollection()
+            ->map(fn (object $row): string => $row->source_kind.'|'.$row->parent_transaction_id.'|'.$row->line_item_id)
+            ->all();
+        $this->selected = array_values(array_intersect($this->selected, $selectionKeysOnPage));
+
         return [
             'rows' => $rows,
+            'pageSelectionKeys' => $selectionKeysOnPage,
         ];
     }
 

@@ -142,13 +142,34 @@
                 </div>
             </div>
 
+            @if (count($selected) > 0)
+                <div class="sticky top-0 z-20 flex flex-wrap items-center gap-2 rounded-md border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm shadow-sm" role="region" aria-label="{{ __('Bulk actions') }}">
+                    <span class="font-medium text-indigo-950" aria-live="polite">{{ trans_choice(':count line selected|:count lines selected', count($selected)) }}</span>
+                    <x-secondary-button type="button" wire:click="bulkSetReviewed(true)" wire:loading.attr="disabled">{{ __('Mark reviewed') }}</x-secondary-button>
+                    <x-secondary-button type="button" wire:click="bulkSetReviewed(false)" wire:loading.attr="disabled">{{ __('Mark not reviewed') }}</x-secondary-button>
+                    <x-secondary-button type="button" wire:click="bulkSetNeedsInvoicing(true)" wire:loading.attr="disabled">{{ __('Needs invoicing') }}</x-secondary-button>
+                    <x-secondary-button type="button" wire:click="bulkSetNeedsInvoicing(false)" wire:loading.attr="disabled">{{ __('Clear invoicing') }}</x-secondary-button>
+                    <button type="button" wire:click="clearSelection" class="ml-auto text-indigo-800 underline hover:text-indigo-950">{{ __('Clear selection') }}</button>
+                </div>
+            @endif
+
             <div class="bg-white shadow-sm sm:rounded-lg overflow-hidden">
                 <div class="overflow-x-auto">
                     <table class="min-w-full divide-y divide-gray-200 text-sm">
                         <thead class="bg-gray-50">
                             <tr>
-                                <th scope="col" class="w-12 px-2 py-3 text-left align-bottom">
-                                    <span class="sr-only">{{ __('Row details') }}</span>
+                                <th scope="col" class="w-20 px-2 py-3 text-left align-bottom">
+                                    <span class="sr-only">{{ __('Select lines and row details') }}</span>
+                                    @can('updateReviews', $organisation)
+                                        <input
+                                            wire:key="select-all-{{ count($selected) }}-{{ count($pageSelectionKeys) }}"
+                                            type="checkbox"
+                                            class="rounded border-gray-300 text-indigo-600 shadow-sm focus:ring-indigo-500"
+                                            aria-label="{{ __('Select all lines on this page') }}"
+                                            @checked(count($pageSelectionKeys) > 0 && count($selected) === count($pageSelectionKeys))
+                                            x-on:change="$wire.$set('selected', $event.target.checked ? @js($pageSelectionKeys) : [])"
+                                        />
+                                    @endcan
                                 </th>
                                 @foreach ($visibleCols as $colKey)
                                     @switch($colKey)
@@ -281,6 +302,15 @@
                                     data-parent-group-end="{{ $g['is_end'] ? '1' : '0' }}"
                                 >
                                     <td class="px-2 py-2 align-top whitespace-nowrap {{ $leadCellBorder }}">
+                                        @can('updateReviews', $organisation)
+                                            <input
+                                                type="checkbox"
+                                                class="mr-1 rounded border-gray-300 text-indigo-600 shadow-sm focus:ring-indigo-500"
+                                                aria-label="{{ __('Select line') }}"
+                                                value="{{ $row->source_kind }}|{{ $row->parent_transaction_id }}|{{ $row->line_item_id }}"
+                                                wire:model.live="selected"
+                                            />
+                                        @endcan
                                         <button
                                             type="button"
                                             wire:click="toggleExpandedLine(@js($row->source_kind), @js($row->parent_transaction_id), @js($row->line_item_id))"
