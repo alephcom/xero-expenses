@@ -29,4 +29,9 @@ new #[Layout('layouts.guest')] class extends Component
             {{ __('Sign in with Xero') }}
         </a>
     </div>
+
+    <p class="mt-6 text-center text-sm text-gray-600">
+        {{ __("Don't have an account?") }}
+        <a href="{{ route('request-access') }}" class="underline hover:text-gray-900">{{ __('Request access') }}</a>
+    </p>
 </div>

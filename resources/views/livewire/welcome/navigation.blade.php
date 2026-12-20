@@ -20,6 +20,12 @@
         </a>
     @else
         <a
+            href="{{ route('request-access') }}"
+            class="rounded-full px-3 py-2 text-[0.7rem] font-semibold uppercase tracking-[0.2em] text-champagne/80 transition hover:text-champagne focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-bright focus-visible:ring-offset-2 focus-visible:ring-offset-ink"
+        >
+            {{ __('Request access') }}
+        </a>
+        <a
             href="{{ route('login') }}"
             class="rounded-full px-3 py-2 text-[0.7rem] font-semibold uppercase tracking-[0.2em] text-champagne/80 transition hover:text-champagne focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-bright focus-visible:ring-offset-2 focus-visible:ring-offset-ink"
         >

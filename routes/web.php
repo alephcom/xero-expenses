@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AccountRequestController;
 use App\Http\Controllers\ContactController;
 use App\Http\Controllers\Xero\XeroCallbackController;
 use App\Http\Controllers\XeroOAuthController;
@@ -15,6 +16,13 @@ Route::get('/contact', [ContactController::class, 'create'])->name('contact');
 Route::post('/contact', [ContactController::class, 'store'])
     ->middleware('throttle:5,1')
     ->name('contact.store');
+
+Route::middleware('guest')->group(function (): void {
+    Route::get('/request-access', [AccountRequestController::class, 'create'])->name('request-access');
+    Route::post('/request-access', [AccountRequestController::class, 'store'])
+        ->middleware('throttle:5,1')
+        ->name('request-access.store');
+});
 
 Route::get('/dashboard', function () {
     $user = auth()->user();

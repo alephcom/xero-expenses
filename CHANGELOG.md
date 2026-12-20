@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Request an account:** A public `/request-access` form (name, email, optional company and message, with Turnstile and throttling) stores each request in `account_requests` and emails it to `APP_CONTACT_EMAIL`. Repeat requests from the same address while one is pending are ignored. It is linked from the home page and sign-in page. Approve a request by inviting the person from the dashboard team management.
+
 - **Dashboard team management for org admins:** On the dashboard, admins can list invitations (pending, expired, accepted), resend or revoke outstanding invites, and list members with role changes or removal, while keeping at least one admin per organisation.
 
 - **Invoice checkbox when allocated in Xero:** Lines whose billable link already has a target transaction show the Invoice? checkbox as checked and disabled (reconcile still stores `needs_invoicing` false for “not pending”).
