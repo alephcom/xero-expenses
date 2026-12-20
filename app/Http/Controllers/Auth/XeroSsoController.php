@@ -10,6 +10,7 @@ use App\Services\Xero\XeroSsoService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -126,6 +127,9 @@ class XeroSsoController extends Controller
     private function canProvisionNewUserViaSso(Request $request, string $email): bool
     {
         if (config('services.xero.allow_open_signup')) {
+            // Logged per sign-up rather than at boot, which would repeat on every request.
+            Log::warning('Account created via open Xero sign-up (XERO_ALLOW_OPEN_SIGNUP is enabled).');
+
             return true;
         }
 
