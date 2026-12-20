@@ -4,6 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Enums\OrganisationMembershipSource;
 use App\Enums\OrganisationRole;
+use App\Exceptions\XeroReauthorizationRequiredException;
+use App\Jobs\PushLineReviewToXeroJob;
+use App\Models\LineReview;
 use App\Models\Organisation;
 use App\Models\XeroConnection;
 use App\Services\Xero\XeroOAuthService;
@@ -81,6 +84,7 @@ class XeroOAuthController extends Controller
                         'expires_at' => now()->addSeconds((int) ($tokens['expires_in'] ?? 1800)),
                         'token_type' => $tokens['token_type'] ?? 'Bearer',
                         'scopes' => $tokens['scope'] ?? implode(' ', config('services.xero.scopes')),
+                        'reauthorization_required_at' => null,
                     ]
                 );
 
@@ -118,8 +122,11 @@ class XeroOAuthController extends Controller
                     'expires_at' => now()->addSeconds((int) ($tokens['expires_in'] ?? 1800)),
                     'token_type' => $tokens['token_type'] ?? 'Bearer',
                     'scopes' => $tokens['scope'] ?? implode(' ', config('services.xero.scopes')),
+                    'reauthorization_required_at' => null,
                 ]
             );
+
+            $this->retryReauthFailedPushes($org);
         }
 
         if (! $linked && $skippedExisting) {
@@ -131,6 +138,23 @@ class XeroOAuthController extends Controller
         }
 
         return redirect()->route('dashboard')->with('status', __('Xero organisations connected.'));
+    }
+
+
+    /**
+     * Write-backs that failed only because the connection had expired are retried once it is restored.
+     */
+    private function retryReauthFailedPushes(Organisation $org): void
+    {
+        LineReview::withoutGlobalScopes()
+            ->where('organisation_id', $org->id)
+            ->where('xero_push_error', XeroReauthorizationRequiredException::MESSAGE)
+            ->get()
+            // Pushes share one per-organisation lock and each holds it for a few seconds, so stagger them
+            // rather than queueing them all behind each other.
+            ->each(fn (LineReview $r, int $i) => PushLineReviewToXeroJob::dispatch(
+                $org->id, $r->source_kind, $r->parent_transaction_id, $r->line_item_id,
+            )->delay($i * 6));
     }
 
     private function uniqueSlug(string $base): string
