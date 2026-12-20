@@ -149,6 +149,16 @@ class ExpenseLineReview extends Component
     {
         $str = fn (string $k): ?string => isset($query[$k]) && is_string($query[$k]) ? $query[$k] : null;
 
+        // A link with any filter is a complete description of the view: start from defaults so the
+        // recipient's saved cookie can't leak into filters the sender left at their default.
+        if (array_intersect(['preset', 'from', 'to', 'link', 'invoice', 'reviewed', 'q', 'sort', 'dir'], array_keys($query)) !== []) {
+            $this->hasLink = $this->needsInvoicingFilter = $this->reviewedFilter = 'all';
+            $this->search = '';
+            $this->sortColumn = 'occurred_on';
+            $this->sortDirection = 'desc';
+            $this->applyDefaultDateRange();
+        }
+
         foreach (['link' => 'hasLink', 'invoice' => 'needsInvoicingFilter', 'reviewed' => 'reviewedFilter'] as $key => $prop) {
             if (($v = $str($key)) !== null) {
                 $this->{$prop} = $this->coerceTriState($v);
@@ -748,7 +758,9 @@ class ExpenseLineReview extends Component
         }
 
         $this->selected = [];
-        session()->flash('status', trans_choice(':count line updated; changes will be sent to Xero shortly.|:count lines updated; changes will be sent to Xero shortly.', $updated));
+        if ($updated > 0) {
+            session()->flash('status', trans_choice(':count line updated; changes will be sent to Xero shortly.|:count lines updated; changes will be sent to Xero shortly.', $updated));
+        }
         if ($skipped > 0) {
             session()->flash('billable_expense_locked', trans_choice(':count line was skipped because it is already invoiced in Xero.|:count lines were skipped because they are already invoiced in Xero.', $skipped));
         }
@@ -950,6 +962,12 @@ class ExpenseLineReview extends Component
     protected function viewData(): array
     {
         $rows = resolve(ExpenseLineReviewListQuery::class)->paginate($this->listCriteria());
+
+        // Bulk updates can empty the last page (e.g. under a "not reviewed" filter); step back to a real page.
+        if ($rows->isEmpty() && $rows->currentPage() > 1) {
+            $this->setPage(max(1, $rows->lastPage()));
+            $rows = resolve(ExpenseLineReviewListQuery::class)->paginate($this->listCriteria());
+        }
 
         $keysOnPage = $rows->getCollection()
             ->map(fn (object $row): string => self::lineItemKey(

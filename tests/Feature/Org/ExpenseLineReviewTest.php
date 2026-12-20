@@ -1588,4 +1588,45 @@ class ExpenseLineReviewTest extends TestCase
             ->assertSet('sortDirection', 'desc')
             ->assertSet('datePreset', ExpenseReviewDatePresets::LAST_MONTH);
     }
+
+    public function test_shared_url_resets_unspecified_filters_to_defaults(): void
+    {
+        [$user, $org] = $this->orgWithSpendLines('admin', 1);
+
+        Livewire::withQueryParams(['q' => 'coffee'])
+            ->withCookie('expense_line_review_filters_'.$org->id, json_encode([
+                'date_preset' => 'custom', 'date_from' => '2024-01-01', 'date_to' => '2024-01-31',
+                'has_link' => 'yes', 'needs_invoicing' => 'yes', 'reviewed' => 'yes',
+                'search' => 'tea', 'sort_column' => 'line_amount', 'sort_direction' => 'asc',
+            ]))
+            ->actingAs($user)
+            ->test(ExpenseLineReview::class, ['organisation' => $org])
+            ->assertSet('search', 'coffee')
+            ->assertSet('reviewedFilter', 'all')
+            ->assertSet('hasLink', 'all')
+            ->assertSet('sortColumn', 'occurred_on')
+            ->assertSet('datePreset', ExpenseReviewDatePresets::LAST_MONTH);
+    }
+
+    public function test_bulk_update_that_empties_last_page_steps_back_a_page(): void
+    {
+        Queue::fake();
+        [$user, $org, $keys] = $this->orgWithSpendLines('admin', 26);
+
+        $component = Livewire::actingAs($user)
+            ->test(ExpenseLineReview::class, ['organisation' => $org])
+            ->set('dateFrom', Carbon::now()->subDays(3)->toDateString())
+            ->set('dateTo', Carbon::now()->toDateString())
+            ->set('reviewedFilter', 'no')
+            ->call('gotoPage', 2);
+
+        $component->set('selected', $component->get('selected'));
+        $pageTwo = collect($keys)->filter(fn ($k) => str_contains($component->html(), explode('|', $k)[2]))->values()->all();
+        $this->assertNotEmpty($pageTwo);
+
+        $component->set('selected', $pageTwo)
+            ->call('bulkSetReviewed', true)
+            ->assertSet('paginators.page', 1)
+            ->assertDontSee('No expense lines in this range');
+    }
 }

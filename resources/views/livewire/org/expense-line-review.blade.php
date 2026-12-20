@@ -162,6 +162,7 @@
                                     <span class="sr-only">{{ __('Select lines and row details') }}</span>
                                     @can('updateReviews', $organisation)
                                         <input
+                                            wire:key="select-all-{{ count($selected) }}-{{ count($pageSelectionKeys) }}"
                                             type="checkbox"
                                             class="rounded border-gray-300 text-indigo-600 shadow-sm focus:ring-indigo-500"
                                             aria-label="{{ __('Select all lines on this page') }}"
