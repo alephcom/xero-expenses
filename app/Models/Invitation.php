@@ -50,6 +50,28 @@ class Invitation extends Model
         return ['invitation' => $invitation, 'plain_token' => $plain];
     }
 
+    /**
+     * Replace any open invitation for this email and organisation with a fresh 7-day one.
+     *
+     * @return string the plain token to put in the invitation email
+     */
+    public static function issue(Organisation $organisation, string $email, string $role, User $invitedBy): string
+    {
+        static::query()
+            ->where('organisation_id', $organisation->id)
+            ->whereRaw('LOWER(email) = ?', [strtolower($email)])
+            ->whereNull('accepted_at')
+            ->delete();
+
+        return static::createWithPlainToken([
+            'email' => $email,
+            'organisation_id' => $organisation->id,
+            'role' => $role,
+            'invited_by' => $invitedBy->id,
+            'expires_at' => now()->addDays(7),
+        ])['plain_token'];
+    }
+
     public static function findValidByPlainToken(string $plainToken): ?static
     {
         $hash = static::hashToken($plainToken);

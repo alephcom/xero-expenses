@@ -9,7 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Request an account:** A public `/request-access` form (name, email, optional company and message, with Turnstile and throttling) stores each request in `account_requests` and emails it to `APP_CONTACT_EMAIL`. Repeat requests from the same address while one is pending are ignored. It is linked from the home page and sign-in page. Approve a request by inviting the person from the dashboard team management.
+- **Approve account requests from the dashboard:** Global admins (`users.is_admin`, set with `php artisan users:admin {email}`, `--revoke` to remove) see pending requests in an Account requests card. Approve picks any organisation and a role, and sends the normal invitation email; Decline closes the request. Who handled each request and the decision are recorded.
+
+- **Request an account:** A public `/request-access` form (name, email, optional company and message, with Turnstile and throttling) stores each request in `account_requests` and emails it to `APP_CONTACT_EMAIL`. Repeat requests from the same address while one is pending are ignored. It is linked from the home page and sign-in page. 
 
 - **Dashboard team management for org admins:** On the dashboard, admins can list invitations (pending, expired, accepted), resend or revoke outstanding invites, and list members with role changes or removal, while keeping at least one admin per organisation.
 

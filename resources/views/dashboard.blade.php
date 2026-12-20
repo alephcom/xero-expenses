@@ -60,6 +60,14 @@
                 </div>
             </div>
 
+            @can('review-account-requests')
+                <div class="bg-white shadow-sm sm:rounded-lg">
+                    <div class="p-6">
+                        <livewire:dashboard.manage-account-requests />
+                    </div>
+                </div>
+            @endcan
+
             <div class="bg-white shadow-sm sm:rounded-lg">
                 <div class="p-6">
                     <livewire:dashboard.manage-organisation-team />

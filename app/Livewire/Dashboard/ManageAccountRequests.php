@@ -1,0 +1,106 @@
+<?php
+
+namespace App\Livewire\Dashboard;
+
+use App\Models\AccountRequest;
+use App\Models\Invitation;
+use App\Models\Organisation;
+use App\Models\User;
+use App\Notifications\InvitationNotification;
+use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\View\View;
+use Livewire\Component;
+
+/**
+ * Pending public account requests, for global admins. Approving one sends the normal
+ * invitation email for the organisation the admin chooses.
+ */
+class ManageAccountRequests extends Component
+{
+    use AuthorizesRequests;
+
+    public ?string $successMessage = null;
+
+    public function render(): View
+    {
+        $allowed = Gate::allows('review-account-requests');
+
+        return view('livewire.dashboard.manage-account-requests', [
+            'allowed' => $allowed,
+            'organisations' => $allowed ? Organisation::query()->orderBy('name')->get() : collect(),
+            'requests' => $allowed ? AccountRequest::query()->pending()->oldest()->get() : collect(),
+        ]);
+    }
+
+    public function approve(int $requestId, string $organisationId, string $role): void
+    {
+        $this->authorize('review-account-requests');
+
+        if (! in_array($role, ['admin', 'reviewer'], true)) {
+            return;
+        }
+
+        $organisation = Organisation::query()->find((int) $organisationId);
+        if ($organisation === null) {
+            $this->addError('requests', __('Choose an organisation.'));
+
+            return;
+        }
+
+        $accountRequest = AccountRequest::query()->pending()->find($requestId);
+        if ($accountRequest === null) {
+            $this->addError('requests', __('That request was already handled.'));
+
+            return;
+        }
+
+        $already = $organisation->users()
+            ->whereRaw('LOWER(users.email) = ?', [strtolower($accountRequest->email)])
+            ->exists();
+        if ($already) {
+            $this->addError('requests', __(':email is already a member of :org.', [
+                'email' => $accountRequest->email,
+                'org' => $organisation->name,
+            ]));
+
+            return;
+        }
+
+        /** @var User $user */
+        $user = auth()->user();
+
+        if (! $accountRequest->markHandled('approved', $user)) {
+            $this->addError('requests', __('That request was already handled.'));
+
+            return;
+        }
+
+        $plain = Invitation::issue($organisation, $accountRequest->email, $role, $user);
+
+        Notification::route('mail', $accountRequest->email)
+            ->notify(new InvitationNotification($plain));
+
+        $this->successMessage = __('Invitation sent to :email.', ['email' => $accountRequest->email]);
+    }
+
+    public function decline(int $requestId): void
+    {
+        $this->authorize('review-account-requests');
+
+        $accountRequest = AccountRequest::query()->pending()->find($requestId);
+        if ($accountRequest === null) {
+            $this->addError('requests', __('That request was already handled.'));
+
+            return;
+        }
+
+        /** @var User $user */
+        $user = auth()->user();
+
+        if ($accountRequest->markHandled('declined', $user)) {
+            $this->successMessage = __('Request declined.');
+        }
+    }
+}

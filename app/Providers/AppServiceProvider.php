@@ -26,6 +26,8 @@ class AppServiceProvider extends ServiceProvider
     {
         Gate::define('connect-xero', fn (User $user): bool => $user->canConnectXero());
 
+        Gate::define('review-account-requests', fn (User $user): bool => (bool) $user->is_admin);
+
         QueueJobLog::register();
 
         // OrganisationContext is static, so a long-running worker would otherwise carry
