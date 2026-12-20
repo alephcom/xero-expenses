@@ -91,10 +91,27 @@ class XeroInvalidGrantTest extends TestCase
         $writeback = \Mockery::mock(\App\Services\Xero\XeroLineReviewWritebackService::class);
         $writeback->shouldReceive('push')->andThrow(new XeroReauthorizationRequiredException);
 
-        $job = (new \App\Jobs\PushLineReviewToXeroJob($org->id, 'spend', 'p', 'l'))->withFakeQueueInteractions();
-        $job->handle($writeback);
+        \Illuminate\Support\Facades\Queue::fake();
 
-        $job->assertReleased(10);
+        (new \App\Jobs\PushLineReviewToXeroJob($org->id, 'spend', 'p', 'l'))->handle($writeback);
+
+        // A fresh job gets a fresh retry window; it carries a bounded retry counter.
+        \Illuminate\Support\Facades\Queue::assertPushed(
+            \App\Jobs\PushLineReviewToXeroJob::class,
+            fn ($j) => $j->reauthRetries === 1 && $j->delay === 10,
+        );
         $this->assertNull($review->fresh()->xero_push_error);
+
+        // After the retry budget is spent the reconnect message is recorded instead of looping.
+        (new \App\Jobs\PushLineReviewToXeroJob($org->id, 'spend', 'p', 'l', 3))->handle($writeback);
+        $this->assertStringContainsString('reconnect Xero', $review->fresh()->xero_push_error);
+    }
+
+    public function test_push_job_created_without_constructor_defaults_retry_counter_to_zero(): void
+    {
+        // Jobs queued before reauthRetries existed unserialize without running the constructor.
+        $job = (new \ReflectionClass(\App\Jobs\PushLineReviewToXeroJob::class))->newInstanceWithoutConstructor();
+
+        $this->assertSame(0, $job->reauthRetries);
     }
 }
