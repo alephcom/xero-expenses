@@ -131,7 +131,7 @@ class SyncXeroOrganisationJob implements ShouldQueue
         $message = match (true) {
             $e === null => __('Sync failed.'),
             $e instanceof XeroReauthorizationRequiredException => __('The Xero connection has expired or was revoked. An organisation admin needs to reconnect Xero from the dashboard.'),
-            config('app.debug') => $e->getMessage(),
+            config('app.debug') && ! app()->isProduction() => $e->getMessage(),
             default => __('Sync failed. Please try again or contact support.'),
         };
 

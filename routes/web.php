@@ -36,13 +36,13 @@ Route::get('/dashboard', function () {
         'canConnectXero' => $canConnectXero,
         'organisationExpenseTotals' => $organisationExpenseTotals,
     ]);
-})->middleware(['auth', 'verified'])->name('dashboard');
+})->middleware(['auth'])->name('dashboard');
 
 Route::view('profile', 'profile')
     ->middleware(['auth'])
     ->name('profile');
 
-Route::middleware(['auth', 'verified'])->group(function (): void {
+Route::middleware(['auth'])->group(function (): void {
     Route::get('/xero/redirect', [XeroOAuthController::class, 'redirect'])
         ->middleware('throttle:60,1')
         ->name('xero.redirect');

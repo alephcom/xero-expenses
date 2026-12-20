@@ -10,6 +10,7 @@ use App\Services\Xero\XeroSsoService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -18,20 +19,28 @@ class XeroSsoController extends Controller
     public function redirect(Request $request, XeroSsoService $sso): RedirectResponse
     {
         $state = Str::random(40);
-        $request->session()->put('xero_sso_state', $state);
+        $nonce = Str::random(40);
+        $pkce = XeroSsoService::newPkcePair();
+        $request->session()->put([
+            'xero_sso_state' => $state,
+            'xero_sso_nonce' => $nonce,
+            'xero_sso_code_verifier' => $pkce['verifier'],
+        ]);
 
-        return redirect()->away($sso->authorizationUrl($state));
+        return redirect()->away($sso->authorizationUrl($state, $nonce, $pkce['challenge']));
     }
 
     public function callback(Request $request, XeroSsoService $sso): RedirectResponse
     {
         $expected = $request->session()->pull('xero_sso_state');
+        $nonce = (string) $request->session()->pull('xero_sso_nonce', '');
+        $verifier = $request->session()->pull('xero_sso_code_verifier');
         if ($expected === null || ! hash_equals((string) $expected, $request->string('state')->toString())) {
             abort(403, 'Invalid OAuth state.');
         }
 
         try {
-            $tokens = $sso->exchangeCode($request->string('code')->toString());
+            $tokens = $sso->exchangeCode($request->string('code')->toString(), is_string($verifier) ? $verifier : null);
         } catch (Throwable) {
             return redirect()->route('login')->withErrors(['xero' => __('Could not complete sign-in with Xero. Please try again.')]);
         }
@@ -42,7 +51,7 @@ class XeroSsoController extends Controller
         }
 
         try {
-            $claims = $sso->verifyIdToken($idToken);
+            $claims = $sso->verifyIdToken($idToken, $nonce);
         } catch (Throwable) {
             return redirect()->route('login')->withErrors(['xero' => __('Could not validate sign-in with Xero. Please try again.')]);
         }
@@ -99,7 +108,7 @@ class XeroSsoController extends Controller
             ])->save();
         }
 
-        Auth::login($user, remember: true);
+        Auth::login($user, remember: (bool) config('services.xero.sso.remember'));
         $request->session()->regenerate();
 
         $invitationRedirect = $this->tryCompleteInvitationAfterSso($request, $user);
@@ -118,11 +127,20 @@ class XeroSsoController extends Controller
     private function canProvisionNewUserViaSso(Request $request, string $email): bool
     {
         if (config('services.xero.allow_open_signup')) {
+            // Logged per sign-up rather than at boot, which would repeat on every request.
+            Log::warning('Account created via open Xero sign-up (XERO_ALLOW_OPEN_SIGNUP is enabled).');
+
             return true;
         }
 
         if (User::query()->count() === 0) {
-            return true;
+            // Anyone could otherwise claim a fresh, publicly reachable deployment by signing in first.
+            $bootstrap = config('services.xero.bootstrap_email');
+            if (is_string($bootstrap) && $bootstrap !== '') {
+                return Str::lower($bootstrap) === Str::lower($email);
+            }
+
+            return app()->environment('local', 'testing');
         }
 
         $plain = $request->session()->get('post_sso_invitation_plain');

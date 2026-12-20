@@ -10,7 +10,18 @@ use RuntimeException;
 
 class XeroSsoService
 {
-    public function authorizationUrl(string $state): string
+    /**
+     * @return array{verifier: string, challenge: string}
+     */
+    public static function newPkcePair(): array
+    {
+        $verifier = rtrim(strtr(base64_encode(random_bytes(48)), '+/', '-_'), '=');
+        $challenge = rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '=');
+
+        return ['verifier' => $verifier, 'challenge' => $challenge];
+    }
+
+    public function authorizationUrl(string $state, ?string $nonce = null, ?string $codeChallenge = null): string
     {
         $query = http_build_query([
             'response_type' => 'code',
@@ -18,6 +29,8 @@ class XeroSsoService
             'redirect_uri' => config('services.xero.redirect'),
             'scope' => implode(' ', config('services.xero.sso.scopes')),
             'state' => $state,
+            ...($nonce !== null ? ['nonce' => $nonce] : []),
+            ...($codeChallenge !== null ? ['code_challenge' => $codeChallenge, 'code_challenge_method' => 'S256'] : []),
         ]);
 
         return config('services.xero.authorize_url').'?'.$query;
@@ -26,7 +39,7 @@ class XeroSsoService
     /**
      * @return array<string, mixed>
      */
-    public function exchangeCode(string $code): array
+    public function exchangeCode(string $code, ?string $codeVerifier = null): array
     {
         $response = Http::asForm()->post(config('services.xero.token_url'), [
             'grant_type' => 'authorization_code',
@@ -34,6 +47,7 @@ class XeroSsoService
             'client_secret' => config('services.xero.client_secret'),
             'redirect_uri' => config('services.xero.redirect'),
             'code' => $code,
+            ...($codeVerifier !== null ? ['code_verifier' => $codeVerifier] : []),
         ]);
 
         $response->throw();
@@ -44,7 +58,7 @@ class XeroSsoService
     /**
      * @return array{sub: string, email: string, name: string}
      */
-    public function verifyIdToken(string $idToken): array
+    public function verifyIdToken(string $idToken, string $expectedNonce = ''): array
     {
         $jwks = Cache::remember('xero_openid_jwks', 3600, function (): array {
             $response = Http::timeout(15)->get(config('services.xero.sso.jwks_uri'));
@@ -72,6 +86,12 @@ class XeroSsoService
             throw new RuntimeException('Invalid id_token audience.');
         }
 
+        // Binds the token to this browser session's sign-in attempt (replay protection).
+        $nonce = $decoded->nonce ?? null;
+        if ($expectedNonce === '' || ! is_string($nonce) || ! hash_equals($expectedNonce, $nonce)) {
+            throw new RuntimeException('Invalid id_token nonce.');
+        }
+
         $sub = $decoded->sub ?? null;
         if (! is_string($sub) || $sub === '') {
             throw new RuntimeException('Invalid id_token sub.');
@@ -80,6 +100,12 @@ class XeroSsoService
         $email = $decoded->email ?? null;
         if (! is_string($email) || $email === '') {
             throw new RuntimeException('Invalid id_token email.');
+        }
+
+        // Accounts are matched to existing users by email, so never trust an address the IdP flags as unverified.
+        $verified = $decoded->email_verified ?? null;
+        if ($verified === false || $verified === 'false') {
+            throw new RuntimeException('id_token email is not verified.');
         }
 
         $name = $decoded->name ?? null;

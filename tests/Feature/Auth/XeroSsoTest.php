@@ -31,11 +31,11 @@ class XeroSsoTest extends TestCase
         $mock = Mockery::mock(XeroSsoService::class);
         $mock->shouldReceive('exchangeCode')
             ->once()
-            ->with('auth-code')
+            ->with('auth-code', null)
             ->andReturn(['id_token' => 'jwt-here']);
         $mock->shouldReceive('verifyIdToken')
             ->once()
-            ->with('jwt-here')
+            ->with('jwt-here', '')
             ->andReturn([
                 'sub' => 'xero-sub-1',
                 'email' => 'new@example.com',
@@ -90,7 +90,7 @@ class XeroSsoTest extends TestCase
         $mock = Mockery::mock(XeroSsoService::class);
         $mock->shouldReceive('exchangeCode')
             ->once()
-            ->with('auth-code')
+            ->with('auth-code', null)
             ->andReturn(['id_token' => 'jwt-here']);
         $mock->shouldReceive('verifyIdToken')
             ->once()
@@ -135,6 +135,40 @@ class XeroSsoTest extends TestCase
             'email' => 'first@example.com',
             'xero_sub' => 'bootstrap-sub',
         ]);
+    }
+
+    public function test_sso_callback_refuses_first_user_that_is_not_the_bootstrap_email(): void
+    {
+        config(['services.xero.allow_open_signup' => false, 'services.xero.bootstrap_email' => 'owner@example.com']);
+
+        $mock = Mockery::mock(XeroSsoService::class);
+        $mock->shouldReceive('exchangeCode')->andReturn(['id_token' => 'jwt-here']);
+        $mock->shouldReceive('verifyIdToken')->andReturn([
+            'sub' => 'someone-else',
+            'email' => 'intruder@example.com',
+            'name' => 'Intruder',
+        ]);
+        $this->app->instance(XeroSsoService::class, $mock);
+
+        $this->withSession(['xero_sso_state' => 'st'])
+            ->get(route('xero.callback', ['code' => 'c', 'state' => 'st']))
+            ->assertRedirect(route('login', absolute: false));
+
+        $this->assertGuest();
+        $this->assertDatabaseCount('users', 0);
+    }
+
+    public function test_sso_redirect_sends_nonce_and_pkce_challenge(): void
+    {
+        config(['services.xero.client_id' => 'cid']);
+
+        $response = $this->get(route('xero.sso.redirect'));
+
+        $response->assertSessionHas(['xero_sso_state', 'xero_sso_nonce', 'xero_sso_code_verifier']);
+        $location = (string) $response->headers->get('Location');
+        $this->assertStringContainsString('nonce='.session('xero_sso_nonce'), $location);
+        $this->assertStringContainsString('code_challenge_method=S256', $location);
+        $this->assertStringNotContainsString(session('xero_sso_code_verifier'), $location);
     }
 
     public function test_sso_callback_allows_new_user_with_valid_invitation_when_open_signup_disabled(): void
@@ -212,11 +246,11 @@ class XeroSsoTest extends TestCase
         $sso = Mockery::mock(XeroSsoService::class);
         $sso->shouldReceive('exchangeCode')
             ->once()
-            ->with('auth-code')
+            ->with('auth-code', null)
             ->andReturn(['id_token' => 'jwt-here']);
         $sso->shouldReceive('verifyIdToken')
             ->once()
-            ->with('jwt-here')
+            ->with('jwt-here', '')
             ->andReturn([
                 'sub' => 'xero-sub-auto',
                 'email' => 'auto@example.com',

@@ -24,6 +24,11 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // Debug pages expose environment values and stack traces.
+        if ($this->app->isProduction() && config('app.debug')) {
+            throw new \RuntimeException('APP_DEBUG must be false in production.');
+        }
+
         Gate::define('connect-xero', fn (User $user): bool => $user->canConnectXero());
 
         Gate::define('review-account-requests', fn (User $user): bool => (bool) $user->is_admin);

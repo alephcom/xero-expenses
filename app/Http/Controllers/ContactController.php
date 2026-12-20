@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\StoreContactRequest;
 use App\Mail\ContactFormSubmitted;
+use App\Rules\Turnstile;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Mail;
@@ -20,6 +21,11 @@ class ContactController extends Controller
     {
         $to = config('app.contact_email');
         if (! is_string($to) || $to === '') {
+            abort(503);
+        }
+
+        // Without a challenge the form is only protected by the throttle, so refuse in production.
+        if (app()->isProduction() && ! Turnstile::enabled()) {
             abort(503);
         }
 

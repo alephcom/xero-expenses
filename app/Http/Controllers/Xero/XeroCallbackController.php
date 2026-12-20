@@ -17,7 +17,7 @@ class XeroCallbackController extends Controller
     {
         // Xero redirects back with ?error=access_denied (and no code) when the user cancels consent.
         if ($request->filled('error')) {
-            $request->session()->forget(['xero_sso_state', 'xero_oauth_state', 'xero_oauth_user_id']);
+            $request->session()->forget(['xero_sso_state', 'xero_sso_nonce', 'xero_sso_code_verifier', 'xero_oauth_state', 'xero_oauth_user_id']);
 
             if (Auth::check()) {
                 return redirect()->route('dashboard')->with('status', __('Xero connection was cancelled.'));

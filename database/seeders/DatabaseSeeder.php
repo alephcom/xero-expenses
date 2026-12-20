@@ -15,7 +15,8 @@ class DatabaseSeeder extends Seeder
      */
     public function run(): void
     {
-        if (filter_var(env('SEED_TEST_USER', false), FILTER_VALIDATE_BOOL)) {
+        // The factory password is publicly known, so never create this account in production.
+        if (! app()->isProduction() && filter_var(env('SEED_TEST_USER', false), FILTER_VALIDATE_BOOL)) {
             User::factory()->create([
                 'name' => 'Test User',
                 'email' => 'test@example.com',
