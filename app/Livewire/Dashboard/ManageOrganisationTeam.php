@@ -161,22 +161,10 @@ class ManageOrganisationTeam extends Component
             return;
         }
 
-        Invitation::query()
-            ->where('organisation_id', $organisation->id)
-            ->whereRaw('LOWER(email) = ?', [strtolower($email)])
-            ->whereNull('accepted_at')
-            ->delete();
-
-        $created = Invitation::createWithPlainToken([
-            'email' => $email,
-            'organisation_id' => $organisation->id,
-            'role' => $validated['role'],
-            'invited_by' => $user->id,
-            'expires_at' => now()->addDays(7),
-        ]);
+        $plain = Invitation::issue($organisation, $email, $validated['role'], $user);
 
         Notification::route('mail', $email)
-            ->notify(new InvitationNotification($created['plain_token']));
+            ->notify(new InvitationNotification($plain));
 
         $this->reset('email');
         $this->role = 'reviewer';
