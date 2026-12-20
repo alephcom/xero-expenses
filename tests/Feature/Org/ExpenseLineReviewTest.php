@@ -1469,4 +1469,123 @@ class ExpenseLineReviewTest extends TestCase
         $this->assertTrue((bool) $review->needs_invoicing);
         $this->assertNull($review->xero_billable_link_id);
     }
+
+    /**
+     * @return array{0: User, 1: Organisation, 2: list<string>}
+     */
+    private function orgWithSpendLines(string $role, int $count = 2): array
+    {
+        $user = User::factory()->create();
+        $org = Organisation::create([
+            'name' => 'Bulk Org',
+            'slug' => 'bulk-org-'.Str::random(6),
+            'xero_tenant_id' => (string) Str::uuid(),
+        ]);
+        $org->users()->attach($user->id, ['role' => $role]);
+
+        $keys = [];
+        for ($i = 0; $i < $count; $i++) {
+            $parent = (string) Str::uuid();
+            $line = (string) Str::uuid();
+            DB::table('expense_lines')->insert([
+                'organisation_id' => $org->id,
+                'source_kind' => 'spend',
+                'parent_transaction_id' => $parent,
+                'line_item_id' => $line,
+                'occurred_on' => Carbon::now()->subDay()->toDateString(),
+                'line_amount' => 10,
+                'currency_code' => 'USD',
+                'account_id' => null,
+                'account_code' => '4000',
+                'description' => 'Line '.$i,
+                'parent_reference' => 'REF-'.$i,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            $keys[] = "spend|{$parent}|{$line}";
+        }
+
+        return [$user, $org, $keys];
+    }
+
+    public function test_bulk_mark_reviewed_updates_selected_lines_only(): void
+    {
+        Queue::fake();
+        [$user, $org, $keys] = $this->orgWithSpendLines('admin', 3);
+
+        Livewire::actingAs($user)
+            ->test(ExpenseLineReview::class, ['organisation' => $org])
+            ->set('dateFrom', Carbon::now()->subDays(3)->toDateString())
+            ->set('dateTo', Carbon::now()->toDateString())
+            ->set('selected', [$keys[0], $keys[1], 'spend|not-a-uuid|x', 'spend|'.Str::uuid().'|'.Str::uuid()])
+            ->call('bulkSetReviewed', true)
+            ->assertSet('selected', []);
+
+        $this->assertSame(2, LineReview::withoutGlobalScopes()->where('organisation_id', $org->id)->where('is_reviewed', true)->count());
+    }
+
+    public function test_bulk_needs_invoicing_queues_writeback_per_line(): void
+    {
+        Queue::fake();
+        [$user, $org, $keys] = $this->orgWithSpendLines('admin', 2);
+
+        Livewire::actingAs($user)
+            ->test(ExpenseLineReview::class, ['organisation' => $org])
+            ->set('dateFrom', Carbon::now()->subDays(3)->toDateString())
+            ->set('dateTo', Carbon::now()->toDateString())
+            ->set('selected', $keys)
+            ->call('bulkSetNeedsInvoicing', true);
+
+        Queue::assertPushed(PushLineReviewToXeroJob::class, 2);
+        $this->assertSame(2, LineReview::withoutGlobalScopes()->where('needs_invoicing', true)->count());
+    }
+
+    public function test_bulk_actions_are_forbidden_for_users_who_cannot_update_reviews(): void
+    {
+        Queue::fake();
+        [$user, $org, $keys] = $this->orgWithSpendLines('admin', 1);
+        $other = User::factory()->create();
+
+        Livewire::actingAs($other)
+            ->test(ExpenseLineReview::class, ['organisation' => $org])
+            ->assertForbidden();
+
+        $this->assertSame(0, LineReview::withoutGlobalScopes()->count());
+    }
+
+    public function test_filters_in_url_override_saved_cookie(): void
+    {
+        [$user, $org] = $this->orgWithSpendLines('admin', 1);
+
+        Livewire::withQueryParams([
+            'from' => '2024-01-01',
+            'to' => '2024-01-31',
+            'reviewed' => 'no',
+            'q' => 'coffee',
+            'sort' => 'line_amount',
+            'dir' => 'asc',
+        ])
+            ->actingAs($user)
+            ->test(ExpenseLineReview::class, ['organisation' => $org])
+            ->assertSet('dateFrom', '2024-01-01')
+            ->assertSet('dateTo', '2024-01-31')
+            ->assertSet('datePreset', ExpenseReviewDatePresets::CUSTOM)
+            ->assertSet('reviewedFilter', 'no')
+            ->assertSet('search', 'coffee')
+            ->assertSet('sortColumn', 'line_amount')
+            ->assertSet('sortDirection', 'asc');
+    }
+
+    public function test_invalid_url_filters_are_ignored(): void
+    {
+        [$user, $org] = $this->orgWithSpendLines('admin', 1);
+
+        Livewire::withQueryParams(['from' => 'garbage', 'to' => '2024-01-31', 'reviewed' => 'bogus', 'sort' => 'drop table', 'dir' => 'sideways'])
+            ->actingAs($user)
+            ->test(ExpenseLineReview::class, ['organisation' => $org])
+            ->assertSet('reviewedFilter', 'all')
+            ->assertSet('sortColumn', 'occurred_on')
+            ->assertSet('sortDirection', 'desc')
+            ->assertSet('datePreset', ExpenseReviewDatePresets::LAST_MONTH);
+    }
 }
