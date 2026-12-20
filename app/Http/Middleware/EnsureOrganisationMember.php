@@ -22,4 +22,9 @@ class EnsureOrganisationMember
 
         return $next($request);
     }
+
+    public function terminate(Request $request, Response $response): void
+    {
+        OrganisationContext::set(null);
+    }
 }

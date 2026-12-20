@@ -45,6 +45,7 @@ return [
         'client_id' => env('XERO_CLIENT_ID'),
         'client_secret' => env('XERO_CLIENT_SECRET'),
         'redirect' => env('XERO_REDIRECT_URI', env('APP_URL').'/xero/callback'),
+        'bootstrap_email' => env('XERO_BOOTSTRAP_EMAIL'),
         'allow_open_signup' => filter_var(env('XERO_ALLOW_OPEN_SIGNUP', false), FILTER_VALIDATE_BOOLEAN),
         'sso_auto_reviewer_access' => filter_var(env('XERO_SSO_AUTO_REVIEWER_ACCESS', true), FILTER_VALIDATE_BOOLEAN),
         'authorize_url' => 'https://login.xero.com/identity/connect/authorize',

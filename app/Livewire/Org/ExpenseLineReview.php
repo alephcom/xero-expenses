@@ -14,6 +14,7 @@ use App\Queries\ExpenseReview\ExpenseLineReviewListQuery;
 use App\Queries\ExpenseReview\OrganisationExpenseTotalsQuery;
 use App\Services\Xero\XeroWebTransactionUrl;
 use App\Support\ExpenseReviewDatePresets;
+use App\Support\OrganisationContext;
 use Carbon\Carbon;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
@@ -107,9 +108,25 @@ class ExpenseLineReview extends Component
     /** @var list<string> */
     private const OPTIONAL_COLUMNS_HIDDEN_BY_DEFAULT = ['type', 'ref', 'linked'];
 
+    /**
+     * Runs on every Livewire update request (not on the initial mount): membership can be revoked
+     * while the page is open, and the route middleware does not run for those requests.
+     */
+    public function hydrate(): void
+    {
+        $this->authorize('view', $this->organisation);
+        OrganisationContext::set($this->organisation->id);
+    }
+
+    public function dehydrate(): void
+    {
+        OrganisationContext::set(null);
+    }
+
     public function mount(Organisation $organisation): void
     {
         $this->authorize('view', $organisation);
+        OrganisationContext::set($organisation->id);
         $this->organisation = $organisation;
         $this->hydrateColumnTogglesFromCookie();
 

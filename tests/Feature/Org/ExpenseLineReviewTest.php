@@ -38,6 +38,25 @@ class ExpenseLineReviewTest extends TestCase
             ->assertForbidden();
     }
 
+    public function test_removed_member_is_refused_on_later_livewire_requests(): void
+    {
+        $member = User::factory()->create();
+        $org = Organisation::create([
+            'name' => 'Acme',
+            'slug' => 'acme-removed',
+            'xero_tenant_id' => (string) Str::uuid(),
+        ]);
+        $org->users()->attach($member->id, ['role' => 'reviewer']);
+
+        $component = Livewire::actingAs($member)
+            ->test(ExpenseLineReview::class, ['organisation' => $org])
+            ->assertOk();
+
+        $org->users()->detach($member->id);
+
+        $component->set('search', 'anything')->assertForbidden();
+    }
+
     public function test_non_member_cannot_access_org_expenses_route(): void
     {
         $stranger = User::factory()->create();
