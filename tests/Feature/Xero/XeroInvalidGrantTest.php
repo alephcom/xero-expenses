@@ -59,4 +59,20 @@ class XeroInvalidGrantTest extends TestCase
 
         $this->assertFalse($c->fresh()->needsReauthorization());
     }
+
+    public function test_push_job_records_reauth_message_on_review_without_failing(): void
+    {
+        $org = Organisation::create(['name' => 'a', 'slug' => 'a', 'xero_tenant_id' => (string) Str::uuid()]);
+        $review = \App\Models\LineReview::withoutGlobalScopes()->forceCreate([
+            'organisation_id' => $org->id, 'source_kind' => 'spend',
+            'parent_transaction_id' => 'p', 'line_item_id' => 'l',
+        ]);
+
+        $writeback = \Mockery::mock(\App\Services\Xero\XeroLineReviewWritebackService::class);
+        $writeback->shouldReceive('push')->andThrow(new XeroReauthorizationRequiredException);
+
+        (new \App\Jobs\PushLineReviewToXeroJob($org->id, 'spend', 'p', 'l'))->handle($writeback);
+
+        $this->assertStringContainsString('reconnect Xero', $review->fresh()->xero_push_error);
+    }
 }

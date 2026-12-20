@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Exceptions\XeroReauthorizationRequiredException;
 use App\Jobs\SyncXeroOrganisationJob;
 use App\Models\Organisation;
 use App\Services\Xero\XeroSyncService;
@@ -46,7 +47,15 @@ class SyncXeroOrganisationCommand extends Command
         }
 
         OrganisationContext::set($organisation->id);
-        $sync->sync($organisation, Carbon::parse($from), Carbon::parse($to));
+
+        try {
+            $sync->sync($organisation, Carbon::parse($from), Carbon::parse($to));
+        } catch (XeroReauthorizationRequiredException $e) {
+            $this->components->error($e->getMessage());
+
+            return self::FAILURE;
+        }
+
         $this->components->info('Sync completed.');
 
         return self::SUCCESS;

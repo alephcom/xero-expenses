@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Exceptions\XeroReauthorizationRequiredException;
 use App\Jobs\Middleware\EnsureMinimumDuration;
 use App\Jobs\Middleware\XeroOrganisationLock;
 use App\Models\LineReview;
@@ -73,6 +74,13 @@ class PushLineReviewToXeroJob implements ShouldQueue
             $writeback->push($organisation, $review);
             $review->refresh();
             $review->forceFill(['xero_push_error' => null])->saveQuietly();
+        } catch (XeroReauthorizationRequiredException $e) {
+            // Expected until an admin reconnects Xero: no stack trace, and the review shows the reason.
+            Log::warning('Xero line review write-back skipped: reauthorization required', [
+                'organisation_id' => $this->organisationId,
+            ]);
+            $review->refresh();
+            $review->forceFill(['xero_push_error' => $e->getMessage()])->saveQuietly();
         } catch (\Throwable $e) {
             Log::warning('Xero line review write-back failed', [
                 'organisation_id' => $this->organisationId,
