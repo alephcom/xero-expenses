@@ -2,6 +2,7 @@
 
 namespace App\Services\Xero;
 
+use App\Exceptions\XeroReauthorizationRequiredException;
 use App\Models\ExpenseLine;
 use App\Models\LineReview;
 use App\Models\LinkedTransactionLine;
@@ -58,9 +59,11 @@ class XeroSyncService
                 'sync_run_id' => $syncRun->id,
                 'exception' => $e,
             ]);
-            $userMessage = config('app.debug')
-                ? $e->getMessage()
-                : __('Sync failed. Please try again or contact support.');
+            $userMessage = match (true) {
+                $e instanceof XeroReauthorizationRequiredException => __('The Xero connection has expired or was revoked. An organisation admin needs to reconnect Xero from the dashboard.'),
+                config('app.debug') => $e->getMessage(),
+                default => __('Sync failed. Please try again or contact support.'),
+            };
             $syncRun->update([
                 'status' => SyncRun::STATUS_FAILED,
                 'finished_at' => now(),

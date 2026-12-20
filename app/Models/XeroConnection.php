@@ -17,12 +17,14 @@ class XeroConnection extends Model
         'expires_at',
         'token_type',
         'scopes',
+        'reauthorization_required_at',
     ];
 
     protected function casts(): array
     {
         return [
             'expires_at' => 'datetime',
+            'reauthorization_required_at' => 'datetime',
             'access_token' => 'encrypted',
             'refresh_token' => 'encrypted',
         ];
@@ -31,6 +33,11 @@ class XeroConnection extends Model
     public function organisation(): BelongsTo
     {
         return $this->belongsTo(Organisation::class);
+    }
+
+    public function needsReauthorization(): bool
+    {
+        return $this->reauthorization_required_at !== null;
     }
 
     public function isExpired(): bool

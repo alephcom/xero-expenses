@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Exceptions\XeroReauthorizationRequiredException;
 use App\Jobs\Middleware\EnsureMinimumDuration;
 use App\Jobs\Middleware\XeroOrganisationLock;
 use App\Models\Organisation;
@@ -92,6 +93,9 @@ class SyncXeroOrganisationJob implements ShouldQueue
                 Carbon::parse($this->dateTo),
                 $this->syncRunId,
             );
+        } catch (XeroReauthorizationRequiredException $e) {
+            Log::warning('Xero reauthorization required', ['organisation_id' => $this->organisationId]);
+            $this->fail($e);
         } finally {
             OrganisationContext::set(null);
         }
@@ -126,6 +130,7 @@ class SyncXeroOrganisationJob implements ShouldQueue
 
         $message = match (true) {
             $e === null => __('Sync failed.'),
+            $e instanceof XeroReauthorizationRequiredException => __('The Xero connection has expired or was revoked. An organisation admin needs to reconnect Xero from the dashboard.'),
             config('app.debug') && ! app()->isProduction() => $e->getMessage(),
             default => __('Sync failed. Please try again or contact support.'),
         };

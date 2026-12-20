@@ -3,6 +3,7 @@
 namespace App\Services\Xero;
 
 use App\Enums\OrganisationMembershipSource;
+use App\Exceptions\XeroReauthorizationRequiredException;
 use App\Enums\OrganisationRole;
 use App\Models\Organisation;
 use App\Models\OrganisationAccessExclusion;
@@ -60,6 +61,13 @@ class XeroSsoOrganisationAccessService
 
             try {
                 $payload = $this->client->get($organisation, 'Users');
+            } catch (XeroReauthorizationRequiredException) {
+                // Connection is dead; skip this organisation and never revoke access because of it.
+                Log::warning('xero_sso_reviewer_sync.reauthorization_required', [
+                    'organisation_id' => $organisation->id,
+                ]);
+
+                continue;
             } catch (Throwable $e) {
                 Log::warning('xero_sso_reviewer_sync.users_request_failed', [
                     'organisation_id' => $organisation->id,
