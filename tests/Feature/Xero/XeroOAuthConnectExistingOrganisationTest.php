@@ -111,14 +111,25 @@ class XeroOAuthConnectExistingOrganisationTest extends TestCase
             'xero_push_error' => 'Some other error',
         ]);
 
+        \App\Models\LineReview::withoutGlobalScopes()->forceCreate([
+            'organisation_id' => $this->organisation->id, 'source_kind' => 'spend',
+            'parent_transaction_id' => 'p3', 'line_item_id' => 'l3',
+            'xero_push_error' => \App\Exceptions\XeroReauthorizationRequiredException::MESSAGE,
+        ]);
+
         $this->connectAs($this->admin);
 
         $connection = XeroConnection::withoutGlobalScopes()->where('organisation_id', $this->organisation->id)->firstOrFail();
         $this->assertFalse($connection->needsReauthorization());
-        \Illuminate\Support\Facades\Queue::assertPushed(\App\Jobs\PushLineReviewToXeroJob::class, 1);
+        \Illuminate\Support\Facades\Queue::assertPushed(\App\Jobs\PushLineReviewToXeroJob::class, 2);
         \Illuminate\Support\Facades\Queue::assertPushed(
             \App\Jobs\PushLineReviewToXeroJob::class,
             fn ($j) => $j->parentTransactionId === 'p',
+        );
+        // Staggered so they don't queue behind one another's lock hold.
+        \Illuminate\Support\Facades\Queue::assertPushed(
+            \App\Jobs\PushLineReviewToXeroJob::class,
+            fn ($j) => $j->delay === 6,
         );
     }
 

@@ -150,9 +150,11 @@ class XeroOAuthController extends Controller
             ->where('organisation_id', $org->id)
             ->where('xero_push_error', XeroReauthorizationRequiredException::MESSAGE)
             ->get()
-            ->each(fn (LineReview $r) => PushLineReviewToXeroJob::dispatch(
+            // Pushes share one per-organisation lock and each holds it for a few seconds, so stagger them
+            // rather than queueing them all behind each other.
+            ->each(fn (LineReview $r, int $i) => PushLineReviewToXeroJob::dispatch(
                 $org->id, $r->source_kind, $r->parent_transaction_id, $r->line_item_id,
-            ));
+            )->delay($i * 6));
     }
 
     private function uniqueSlug(string $base): string

@@ -75,4 +75,26 @@ class XeroInvalidGrantTest extends TestCase
 
         $this->assertStringContainsString('reconnect Xero', $review->fresh()->xero_push_error);
     }
+
+    public function test_push_job_retries_instead_of_recording_error_when_connection_was_restored_mid_flight(): void
+    {
+        $org = Organisation::create(['name' => 'a', 'slug' => 'a', 'xero_tenant_id' => (string) Str::uuid()]);
+        XeroConnection::withoutGlobalScopes()->create([
+            'organisation_id' => $org->id, 'access_token' => 'new', 'refresh_token' => 'r2',
+            'expires_at' => now()->addHour(), 'token_type' => 'Bearer', 'scopes' => 'x',
+        ]);
+        $review = \App\Models\LineReview::withoutGlobalScopes()->forceCreate([
+            'organisation_id' => $org->id, 'source_kind' => 'spend',
+            'parent_transaction_id' => 'p', 'line_item_id' => 'l',
+        ]);
+
+        $writeback = \Mockery::mock(\App\Services\Xero\XeroLineReviewWritebackService::class);
+        $writeback->shouldReceive('push')->andThrow(new XeroReauthorizationRequiredException);
+
+        $job = (new \App\Jobs\PushLineReviewToXeroJob($org->id, 'spend', 'p', 'l'))->withFakeQueueInteractions();
+        $job->handle($writeback);
+
+        $job->assertReleased(10);
+        $this->assertNull($review->fresh()->xero_push_error);
+    }
 }

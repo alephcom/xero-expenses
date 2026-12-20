@@ -7,6 +7,7 @@ use App\Jobs\Middleware\EnsureMinimumDuration;
 use App\Jobs\Middleware\XeroOrganisationLock;
 use App\Models\LineReview;
 use App\Models\Organisation;
+use App\Models\XeroConnection;
 use App\Services\Xero\XeroLineReviewWritebackService;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -49,7 +50,11 @@ class PushLineReviewToXeroJob implements ShouldQueue
      */
     public function retryUntil(): \DateTimeInterface
     {
-        return now()->addMinutes(30);
+        // A staggered retry (see XeroOAuthController) waits its delay before the first attempt, so the
+        // retry window must start after that delay.
+        $delay = is_int($this->delay) ? $this->delay : 0;
+
+        return now()->addMinutes(30)->addSeconds($delay);
     }
 
     public function handle(XeroLineReviewWritebackService $writeback): void
@@ -75,6 +80,18 @@ class PushLineReviewToXeroJob implements ShouldQueue
             $review->refresh();
             $review->forceFill(['xero_push_error' => null])->saveQuietly();
         } catch (XeroReauthorizationRequiredException $e) {
+            // An admin may have reconnected while this push was in flight with the old token. The
+            // reconnect retry already ran, so try again with the restored tokens instead of recording a stale error.
+            $restored = XeroConnection::withoutGlobalScopes()
+                ->where('organisation_id', $this->organisationId)
+                ->whereNull('reauthorization_required_at')
+                ->exists();
+            if ($restored) {
+                $this->release(10);
+
+                return;
+            }
+
             // Expected until an admin reconnects Xero: no stack trace, and the review shows the reason.
             Log::warning('Xero line review write-back skipped: reauthorization required', [
                 'organisation_id' => $this->organisationId,
