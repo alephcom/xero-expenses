@@ -7,6 +7,7 @@ use App\Mail\AccountRequested;
 use App\Models\AccountRequest;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\View\View;
 
@@ -35,14 +36,18 @@ class AccountRequestController extends Controller
             ->first();
 
         if ($accountRequest === null) {
-            $accountRequest = AccountRequest::create([
-                'name' => $data['name'],
-                'email' => $email,
-                'company' => $data['company'] ?? null,
-                'message' => $data['message'] ?? null,
-            ]);
+            // The send sits inside the transaction so a mail failure rolls the row back,
+            // and the visitor's retry isn't mistaken for a duplicate of an unnotified request.
+            DB::transaction(function () use ($data, $email, $to): void {
+                $accountRequest = AccountRequest::create([
+                    'name' => $data['name'],
+                    'email' => $email,
+                    'company' => $data['company'] ?? null,
+                    'message' => $data['message'] ?? null,
+                ]);
 
-            Mail::to($to)->send(new AccountRequested($accountRequest));
+                Mail::to($to)->send(new AccountRequested($accountRequest));
+            });
         }
 
         return redirect()

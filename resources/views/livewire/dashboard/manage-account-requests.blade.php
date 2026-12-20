@@ -15,9 +15,11 @@
 
         <x-input-error :messages="$errors->get('requests')" class="mt-4" />
 
-        @if ($organisations->isEmpty())
-            <p class="mt-4 text-sm text-gray-500">{{ __('Connect an organisation first; requests are approved into an organisation.') }}</p>
-        @elseif ($requests->isEmpty())
+        @if ($organisations->isEmpty() && $requests->isNotEmpty())
+            <p class="mt-4 text-sm text-gray-500">{{ __('Connect an organisation before approving; requests are approved into an organisation. You can still decline.') }}</p>
+        @endif
+
+        @if ($requests->isEmpty())
             <p class="mt-4 text-sm text-gray-500">{{ __('No pending requests.') }}</p>
         @else
             <ul class="mt-4 divide-y divide-gray-100 border border-gray-100 rounded-lg">
@@ -42,6 +44,7 @@
                         </div>
 
                         <div class="flex flex-wrap items-center gap-2">
+                            @if ($organisations->isNotEmpty())
                             <select x-model="org" class="border-gray-300 focus:border-indigo-500 focus:ring-indigo-500 rounded-md shadow-sm text-sm" aria-label="{{ __('Organisation') }}">
                                 @foreach ($organisations as $org)
                                     <option value="{{ $org->id }}">{{ $org->name }}</option>
@@ -54,6 +57,7 @@
                             <x-primary-button type="button" x-on:click="$wire.approve({{ $accountRequest->id }}, org, role)">
                                 {{ __('Approve & invite') }}
                             </x-primary-button>
+                            @endif
                             <x-secondary-button
                                 type="button"
                                 wire:click="decline({{ $accountRequest->id }})"

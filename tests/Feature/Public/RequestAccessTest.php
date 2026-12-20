@@ -70,6 +70,21 @@ class RequestAccessTest extends TestCase
         Mail::assertSentCount(1);
     }
 
+    public function test_mail_failure_rolls_back_so_a_retry_is_not_treated_as_duplicate(): void
+    {
+        config(['app.contact_email' => 'inbox@example.com']);
+        Mail::shouldReceive('to')->once()->andThrow(new \RuntimeException('smtp down'));
+        $this->withoutExceptionHandling();
+
+        try {
+            $this->post(route('request-access.store'), $this->payload());
+            $this->fail('Expected the mail failure to propagate.');
+        } catch (\RuntimeException) {
+        }
+
+        $this->assertDatabaseCount('account_requests', 0);
+    }
+
     public function test_turnstile_required_when_configured(): void
     {
         Mail::fake();

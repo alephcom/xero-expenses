@@ -8,6 +8,7 @@ use App\Models\Organisation;
 use App\Models\User;
 use App\Notifications\InvitationNotification;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\View\View;
@@ -71,16 +72,30 @@ class ManageAccountRequests extends Component
         /** @var User $user */
         $user = auth()->user();
 
-        if (! $accountRequest->markHandled('approved', $user)) {
+        // Closing the request and creating the invitation succeed or fail together.
+        $plain = DB::transaction(function () use ($accountRequest, $organisation, $role, $user): ?string {
+            if (! $accountRequest->markHandled('approved', $user)) {
+                return null;
+            }
+
+            return Invitation::issue($organisation, $accountRequest->email, $role, $user);
+        });
+
+        if ($plain === null) {
             $this->addError('requests', __('That request was already handled.'));
 
             return;
         }
 
-        $plain = Invitation::issue($organisation, $accountRequest->email, $role, $user);
+        try {
+            Notification::route('mail', $accountRequest->email)
+                ->notify(new InvitationNotification($plain));
+        } catch (\Throwable $e) {
+            report($e);
+            $this->addError('requests', __('The invitation was created but the email failed to send. Resend it from Team and invitations below.'));
 
-        Notification::route('mail', $accountRequest->email)
-            ->notify(new InvitationNotification($plain));
+            return;
+        }
 
         $this->successMessage = __('Invitation sent to :email.', ['email' => $accountRequest->email]);
     }

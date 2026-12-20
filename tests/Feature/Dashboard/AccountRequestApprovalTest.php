@@ -163,4 +163,35 @@ class AccountRequestApprovalTest extends TestCase
 
         $this->artisan('users:admin', ['email' => 'nobody@example.com'])->assertFailed();
     }
+
+    public function test_requests_listed_and_declinable_when_no_organisations_exist(): void
+    {
+        $admin = User::factory()->create();
+        $admin->forceFill(['is_admin' => true])->save();
+        $req = $this->makeRequest();
+
+        Livewire::actingAs($admin)
+            ->test(ManageAccountRequests::class)
+            ->assertSee('Jo Bloggs')
+            ->assertSee('Decline')
+            ->assertDontSee('Approve &amp; invite', false)
+            ->call('decline', $req->id);
+
+        $this->assertSame('declined', $req->fresh()->decision);
+    }
+
+    public function test_failed_invitation_email_keeps_invitation_and_reports_error(): void
+    {
+        [$admin, $org] = $this->adminWithOrg();
+        $req = $this->makeRequest();
+        Notification::shouldReceive('route')->andThrow(new \RuntimeException('smtp down'));
+
+        Livewire::actingAs($admin)
+            ->test(ManageAccountRequests::class)
+            ->call('approve', $req->id, (string) $org->id, 'reviewer')
+            ->assertHasErrors('requests');
+
+        $this->assertSame(1, Invitation::count());
+        $this->assertSame('approved', $req->fresh()->decision);
+    }
 }
