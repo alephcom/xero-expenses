@@ -6,6 +6,7 @@ use App\Exceptions\XeroReauthorizationRequiredException;
 use App\Models\Organisation;
 use App\Models\XeroConnection;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
 
@@ -121,16 +122,20 @@ class XeroOAuthService
             ? Organisation::query()->where('oauth_batch_id', $batchId)->pluck('id')
             : collect([$connection->organisation_id]);
 
-        // refresh_token is encrypted with a random IV, so match on the decrypted value in PHP.
-        foreach (
-            XeroConnection::withoutGlobalScopes()
-                ->whereIn('organisation_id', $organisationIds)
-                ->cursor() as $candidate
-        ) {
-            if ($candidate->refresh_token === $connection->refresh_token) {
-                $candidate->forceFill(['reauthorization_required_at' => now()])->save();
+        // refresh_token is encrypted with a random IV, so match on the decrypted value in PHP. Each row is
+        // re-read under a row lock so a reconnect that replaced the token between the failed refresh and
+        // this write is not flagged again with a stale decision.
+        DB::transaction(function () use ($organisationIds, $connection): void {
+            $ids = XeroConnection::withoutGlobalScopes()->whereIn('organisation_id', $organisationIds)->pluck('id');
+
+            foreach ($ids as $id) {
+                $candidate = XeroConnection::withoutGlobalScopes()->lockForUpdate()->find($id);
+
+                if ($candidate !== null && $candidate->refresh_token === $connection->refresh_token) {
+                    $candidate->forceFill(['reauthorization_required_at' => now()])->save();
+                }
             }
-        }
+        });
 
         $connection->forceFill(['reauthorization_required_at' => now()]);
     }

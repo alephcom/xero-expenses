@@ -21,6 +21,9 @@ class PushLineReviewToXeroJob implements ShouldQueue
     /** Keep below the queue connection's retry_after so a running push is never picked up twice. */
     public int $timeout = 120;
 
+    /** Bounds re-dispatches after a reconnect race so a persistently failing refresh cannot loop. */
+    private const MAX_REAUTH_RETRIES = 3;
+
     /** Releases while another Xero job holds the organisation lock are fine; a real error is not retried. */
     public int $maxExceptions = 1;
 
@@ -29,6 +32,7 @@ class PushLineReviewToXeroJob implements ShouldQueue
         public string $sourceKind,
         public string $parentTransactionId,
         public string $lineItemId,
+        public int $reauthRetries = 0,
     ) {}
 
     /**
@@ -86,8 +90,16 @@ class PushLineReviewToXeroJob implements ShouldQueue
                 ->where('organisation_id', $this->organisationId)
                 ->whereNull('reauthorization_required_at')
                 ->exists();
-            if ($restored) {
-                $this->release(10);
+            if ($restored && $this->reauthRetries < self::MAX_REAUTH_RETRIES) {
+                // A fresh job rather than release(): retryUntil is fixed at dispatch, and this job may have
+                // spent most of its window waiting on the organisation lock.
+                self::dispatch(
+                    $this->organisationId,
+                    $this->sourceKind,
+                    $this->parentTransactionId,
+                    $this->lineItemId,
+                    $this->reauthRetries + 1,
+                )->delay(10);
 
                 return;
             }
