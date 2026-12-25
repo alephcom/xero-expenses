@@ -22,6 +22,9 @@ class EmailIntake
 
     private const MAX_PARTS = 50;
 
+    /** Longer than the job may run (300s), so the lock cannot lapse while a file is being stored. */
+    private const LIMIT_LOCK_SECONDS = 360;
+
     public function __construct(
         private readonly DocumentStore $store,
         private readonly QueueExtraction $queueExtraction,
@@ -150,7 +153,7 @@ class EmailIntake
     {
         try {
             // Counting and storing together, so two workers cannot both take the last place.
-            $result = Cache::lock('inbound-email-limit:'.$organisation->id, 60)->block(30, fn () => ! $released && $this->overDailyLimit($organisation, $contents)
+            $result = Cache::lock('inbound-email-limit:'.$organisation->id, self::LIMIT_LOCK_SECONDS)->block(30, fn () => ! $released && $this->overDailyLimit($organisation, $contents)
                 ? null
                 : $this->store->storeEmail($organisation, $contents, $name, $email->id));
         } catch (UnsupportedDocumentException $e) {

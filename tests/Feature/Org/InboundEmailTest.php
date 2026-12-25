@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Org;
 
+use App\Jobs\ProcessInboundEmailJob;
 use App\Livewire\Org\DocumentInbox;
 use App\Livewire\Org\InboundEmailSettings;
 use App\Models\AllowedSender;
@@ -11,9 +12,12 @@ use App\Models\InboundAddress;
 use App\Models\InboundEmail;
 use App\Models\Organisation;
 use App\Models\User;
+use App\Services\Documents\Extraction\QueueExtraction;
 use App\Services\InboundEmail\HtmlText;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
@@ -407,5 +411,43 @@ class InboundEmailTest extends TestCase
 
         $this->assertSame(1, $this->documents());
         $this->assertSame(InboundEmail::STATUS_PROCESSED, $this->email()->status);
+    }
+
+    public function test_mail_behind_a_long_backlog_is_still_processed(): void
+    {
+        Queue::fake();
+        $this->deliver($this->mime([['receipt.pdf', 'application/pdf', self::PDF]]));
+        InboundEmail::withoutGlobalScopes()->update(['updated_at' => now()->subDays(3)]);
+
+        InboundEmail::failStale();
+
+        Livewire::actingAs($this->admin)
+            ->test(InboundEmailSettings::class, ['organisation' => $this->org])
+            ->assertSee('Still waiting after a day')
+            ->assertSee('Retry');
+
+        app()->call([new ProcessInboundEmailJob($this->email()->id), 'handle']);
+
+        $this->assertSame(InboundEmail::STATUS_PROCESSED, $this->email()->status);
+        $this->assertSame(1, $this->documents());
+    }
+
+    public function test_a_document_is_not_left_queued_without_a_job(): void
+    {
+        $this->deliver($this->mime([['receipt.pdf', 'application/pdf', self::PDF]]));
+        $document = Document::withoutGlobalScopes()->sole();
+        config([
+            'services.anthropic.key' => 'test-key',
+            'queue.default' => 'database',
+            'queue.connections.database.table' => 'no_such_table',
+        ]);
+
+        try {
+            app(QueueExtraction::class)($document);
+            $this->fail('Dispatch should have failed.');
+        } catch (QueryException) {
+        }
+
+        $this->assertSame(Document::STATUS_RECEIVED, Document::withoutGlobalScopes()->sole()->status);
     }
 }

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\BelongsToOrganisation;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
@@ -30,7 +31,10 @@ class InboundEmail extends Model
     /** Kept above the job's timeout and retries. */
     public const STALE_AFTER_MINUTES = 40;
 
-    /** A busy queue is not a lost message, so waiting mail gets much longer. */
+    /**
+     * After this long still waiting, an admin is offered a retry. The message is not failed, because
+     * its job may only be behind a backlog and must still be able to run.
+     */
     public const WAITING_STALE_AFTER_MINUTES = 24 * 60;
 
     protected $fillable = [
@@ -61,23 +65,32 @@ class InboundEmail extends Model
         };
     }
 
-    /** Fail mail abandoned by a dead or missing worker, so it can be retried. */
+    public function isStuckWaiting(): bool
+    {
+        return $this->status === self::STATUS_RECEIVED
+            && $this->updated_at->lt(now()->subMinutes(self::WAITING_STALE_AFTER_MINUTES));
+    }
+
+    /** Messages an admin has to do something about. */
+    public function scopeNeedingAttention(Builder $query): void
+    {
+        $query->where(fn (Builder $query) => $query
+            ->whereIn('status', self::ATTENTION_STATUSES)
+            ->orWhere(fn (Builder $query) => $query
+                ->where('status', self::STATUS_RECEIVED)
+                ->where('updated_at', '<', now()->subMinutes(self::WAITING_STALE_AFTER_MINUTES))));
+    }
+
+    /** Fail mail abandoned part way through by a dead worker, so it can be retried. */
     public static function failStale(?int $organisationId = null): void
     {
-        $limits = [
-            self::STATUS_PROCESSING => self::STALE_AFTER_MINUTES,
-            self::STATUS_RECEIVED => self::WAITING_STALE_AFTER_MINUTES,
-        ];
-
-        foreach ($limits as $status => $minutes) {
-            static::withoutGlobalScopes()
-                ->when($organisationId !== null, fn ($query) => $query->where('organisation_id', $organisationId))
-                ->where('status', $status)
-                ->where('updated_at', '<', now()->subMinutes($minutes))
-                ->update([
-                    'status' => self::STATUS_FAILED,
-                    'reason' => __('Processing did not finish. Check that the documents queue worker is running, then retry.'),
-                ]);
-        }
+        static::withoutGlobalScopes()
+            ->when($organisationId !== null, fn ($query) => $query->where('organisation_id', $organisationId))
+            ->where('status', self::STATUS_PROCESSING)
+            ->where('updated_at', '<', now()->subMinutes(self::STALE_AFTER_MINUTES))
+            ->update([
+                'status' => self::STATUS_FAILED,
+                'reason' => __('Processing did not finish. Check that the documents queue worker is running, then retry.'),
+            ]);
     }
 }

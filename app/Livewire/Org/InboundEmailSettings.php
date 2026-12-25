@@ -98,10 +98,10 @@ class InboundEmailSettings extends Component
         $this->requeue($id, InboundEmail::STATUS_HELD, ['released_by' => auth()->id(), 'released_at' => now()]);
     }
 
-    /** Try a failed message again, with the same checks as before. */
+    /** Try a failed or long-waiting message again, with the same checks as before. */
     public function retry(int $id): void
     {
-        $this->requeue($id, InboundEmail::STATUS_FAILED);
+        $this->requeue($id, $this->find($id)->isStuckWaiting() ? InboundEmail::STATUS_RECEIVED : InboundEmail::STATUS_FAILED);
     }
 
     /**

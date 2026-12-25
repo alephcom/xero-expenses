@@ -119,7 +119,7 @@ class DocumentInbox extends Component
             'emailAttention' => auth()->user()->can('manageInboundEmail', $this->organisation)
                 ? InboundEmail::withoutGlobalScopes()
                     ->where('organisation_id', $this->organisation->id)
-                    ->whereIn('status', InboundEmail::ATTENTION_STATUSES)
+                    ->needingAttention()
                     ->count()
                 : 0,
             'canRead' => DocumentExtractor::isConfigured(),

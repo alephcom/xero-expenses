@@ -58,6 +58,9 @@
                                     {{ $email->header_from ?? $email->envelope_from }} ·
                                     {{ $email->created_at->timezone(config('app.timezone'))->toDayDateTimeString() }}
                                 </p>
+                                @if ($email->isStuckWaiting())
+                                    <p class="text-sm text-amber-700">{{ __('Still waiting after a day. Check that the documents queue worker is running.') }}</p>
+                                @endif
                                 @if ($email->reason)
                                     <p class="text-sm text-gray-700">{{ $email->reason }}</p>
                                 @endif
@@ -77,7 +80,7 @@
                                     <button type="button" class="underline" wire:click="toggle({{ $email->id }})">{{ $openId === $email->id ? __('Hide text') : __('Show text') }}</button>
                                     @if ($email->status === 'held')
                                         <button type="button" class="underline" wire:click="accept({{ $email->id }})" wire:confirm="{{ __('Read this message and its attachments?') }}">{{ __('Accept') }}</button>
-                                    @elseif ($email->status === 'failed')
+                                    @elseif ($email->status === 'failed' || $email->isStuckWaiting())
                                         <button type="button" class="underline" wire:click="retry({{ $email->id }})">{{ __('Retry') }}</button>
                                     @endif
                                     @if (in_array($email->status, \App\Models\InboundEmail::ATTENTION_STATUSES, true))
