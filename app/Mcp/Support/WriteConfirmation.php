@@ -8,8 +8,8 @@ use Illuminate\Support\Str;
 
 /**
  * Makes changes that reach Xero a two-step process: the first call returns a preview and a token, and
- * the second applies it. A token works once, for the same user, tool and arguments, so what is applied is
- * always what was previewed.
+ * the second applies it. A token works once, for the same user and tool, and only while the preview would
+ * still read the same, so what is applied is always what was previewed.
  */
 class WriteConfirmation
 {

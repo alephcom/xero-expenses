@@ -113,7 +113,7 @@ Claude's web and desktop apps connect from Anthropic's servers, so the app must 
 - Only assistants that return users to an address in `MCP_REDIRECT_DOMAINS` can connect. The default covers Claude and programs on the user's own computer.
 - The scheduler (`php artisan schedule:run`) removes expired tokens daily.
 
-Expense data that an assistant reads is sent to the company that runs it. Check Xero's developer terms on using API data with AI before you turn this on in production.
+Expense data that an assistant reads is sent to the company that runs it. Xero's [developer terms](https://developer.xero.com/xero-developer-platform-terms-conditions) ban using API data to train AI models, so make sure the assistant's plan does not train on conversations. Read the terms in full before you turn this on in production.
 
 ## Production notes
 

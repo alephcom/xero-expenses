@@ -19,11 +19,14 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 
 #[Name('set_line_note')]
-#[Description('Replace the note on one expense line. The new note is also added to the transaction\'s history in Xero, where it cannot be edited or removed. Needs two calls: a preview, then a confirmation.')]
+#[Description('Replace the note on one expense line. The new note is also added to the transaction\'s history in Xero, where it cannot be edited or removed and is cut off after about 2,000 characters. Needs two calls: a preview, then a confirmation.')]
 #[IsDestructive]
 #[IsOpenWorld]
 class SetLineNote extends XeroWriteTool
 {
+    /** History entries are cut at 2,000 characters, up to about 90 of which identify the line. */
+    private const XERO_NOTE_LENGTH = 1900;
+
     public function __construct(
         private readonly LineReviewUpdater $reviews,
         private readonly ExpenseLineReviewListQuery $query,
@@ -65,7 +68,8 @@ class SetLineNote extends XeroWriteTool
                 'line' => array_intersect_key($current, array_flip(['line_id', 'date', 'supplier', 'description', 'amount', 'currency'])),
                 'current_note' => $current['notes'],
                 'new_note' => $input['note'],
-                'effect' => 'The note is replaced here and permanently added to the transaction history in Xero.',
+                'effect' => 'The note is replaced here and permanently added to the transaction history in Xero.'
+                    .(mb_strlen($input['note']) > self::XERO_NOTE_LENGTH ? ' It is too long for Xero, which will only get the beginning.' : ''),
             ];
         });
 

@@ -313,6 +313,38 @@ class McpToolsTest extends TestCase
         Queue::assertNothingPushed();
     }
 
+    public function test_a_confirmation_lapses_when_the_line_changes_after_the_preview(): void
+    {
+        $organisation = $this->organisation('Acme', McpAccess::Xero, $this->user);
+        $lineId = $this->line($organisation);
+        [$kind, $parent, $item] = explode('|', $lineId);
+        $review = LineReview::create([
+            'organisation_id' => $organisation->id, 'source_kind' => $kind, 'parent_transaction_id' => $parent,
+            'line_item_id' => $item, 'selected_contact_id' => $this->contact($organisation, 'Zeta Ltd'),
+        ]);
+        $arguments = ['organisation' => $organisation->public_id, 'line_ids' => [$lineId], 'needs_invoicing' => true];
+        $token = $this->structured(SetInvoicing::class, $arguments)['confirmation_token'];
+
+        // The assistant keeps each line's own customer, and someone picks another on the review page.
+        $review->update(['selected_contact_id' => $this->contact($organisation, 'Other Ltd')]);
+
+        $this->callTool(SetInvoicing::class, [...$arguments, 'confirmation_token' => $token])
+            ->assertHasErrors(['the lines have changed since the preview']);
+        Queue::assertNothingPushed();
+    }
+
+    public function test_a_long_note_preview_warns_that_xero_cuts_it(): void
+    {
+        $organisation = $this->organisation('Acme', McpAccess::Xero, $this->user);
+        $arguments = ['organisation' => $organisation->public_id, 'line_id' => $this->line($organisation)];
+
+        $short = $this->structured(SetLineNote::class, [...$arguments, 'note' => 'Hi']);
+        $long = $this->structured(SetLineNote::class, [...$arguments, 'note' => str_repeat('a', 2000)]);
+
+        $this->assertStringNotContainsString('too long', $short['preview']['effect']);
+        $this->assertStringContainsString('too long', $long['preview']['effect']);
+    }
+
     public function test_a_confirmation_expires(): void
     {
         $organisation = $this->organisation('Acme', McpAccess::Xero, $this->user);

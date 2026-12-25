@@ -44,16 +44,20 @@ abstract class XeroWriteTool extends OrganisationTool
         $token = $request->validate(['confirmation_token' => ['nullable', 'string']])['confirmation_token'] ?? '';
         $confirmations = app(WriteConfirmation::class);
 
+        // Including the preview means a line someone edits in between has to be previewed again.
+        $preview = $preview();
+        $change['preview'] = $preview;
+
         if ($token !== '') {
             return $confirmations->redeem($user, $this->name(), $change, $token)
                 ? null
-                : Response::error('Nothing was changed. The confirmation token has expired, was already used, or was issued for different arguments. Call again without a token for a new preview.');
+                : Response::error('Nothing was changed. The confirmation token has expired, was already used, was issued for different arguments, or the lines have changed since the preview. Call again without a token for a new preview.');
         }
 
         return Response::structured([
             'status' => 'confirmation_required',
             'message' => 'Nothing has changed yet. Show this preview to the user and ask whether to go ahead. If they agree, repeat the call with the same arguments and the confirmation_token.',
-            'preview' => $preview(),
+            'preview' => $preview,
             'confirmation_token' => $confirmations->issue($user, $this->name(), $change),
             'expires_in_minutes' => WriteConfirmation::TTL_MINUTES,
         ]);
