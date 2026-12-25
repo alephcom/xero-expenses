@@ -11,6 +11,7 @@ use App\Models\Organisation;
 use App\Services\InboundEmail\ParsedMessage;
 use App\Support\OrganisationContext;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Attributes\Layout;
@@ -91,37 +92,52 @@ class InboundEmailSettings extends Component
         $this->openId = $this->openId === $id ? null : $id;
     }
 
-    /** Process a held message, or try a failed one again. */
-    public function release(int $id): void
+    /** An admin vouches for a held message, so it is read despite the sender rules and daily limit. */
+    public function accept(int $id): void
     {
-        $email = $this->find($id);
+        $this->requeue($id, InboundEmail::STATUS_HELD, ['released_by' => auth()->id(), 'released_at' => now()]);
+    }
 
-        // Releasing a held message vouches for its sender; retrying a failed one does not.
-        $vouch = $email->status === InboundEmail::STATUS_HELD;
+    /** Try a failed message again, with the same checks as before. */
+    public function retry(int $id): void
+    {
+        $this->requeue($id, InboundEmail::STATUS_FAILED);
+    }
 
-        $claimed = InboundEmail::where('organisation_id', $this->organisation->id)
-            ->whereKey($id)
-            ->whereIn('status', [InboundEmail::STATUS_HELD, InboundEmail::STATUS_FAILED])
-            ->update([
-                'status' => InboundEmail::STATUS_RECEIVED,
-                'reason' => null,
-                'updated_at' => now(),
-                ...($vouch ? ['released_by' => auth()->id(), 'released_at' => now()] : []),
-            ]);
+    /**
+     * Only acts if the message is still in the state the admin was looking at.
+     *
+     * @param  array<string, mixed>  $changes
+     */
+    private function requeue(int $id, string $from, array $changes = []): void
+    {
+        $this->find($id);
 
-        if ($claimed === 1) {
-            ProcessInboundEmailJob::dispatch($id);
-        }
+        DB::transaction(function () use ($id, $from, $changes): void {
+            $claimed = InboundEmail::where('organisation_id', $this->organisation->id)
+                ->whereKey($id)
+                ->where('status', $from)
+                ->update(['status' => InboundEmail::STATUS_RECEIVED, 'reason' => null, 'updated_at' => now(), ...$changes]);
+
+            if ($claimed === 1) {
+                ProcessInboundEmailJob::dispatch($id);
+            }
+        });
     }
 
     public function discard(int $id): void
     {
-        $this->find($id);
+        $email = $this->find($id);
 
-        InboundEmail::where('organisation_id', $this->organisation->id)
+        $discarded = InboundEmail::where('organisation_id', $this->organisation->id)
             ->whereKey($id)
             ->whereIn('status', InboundEmail::ATTENTION_STATUSES)
             ->update(['status' => InboundEmail::STATUS_DISCARDED, 'updated_at' => now()]);
+
+        // A discarded message cannot be brought back, so there is no reason to keep its content.
+        if ($discarded === 1 && $email->raw_path !== '') {
+            Storage::disk(Document::DISK)->delete($email->raw_path);
+        }
     }
 
     private function find(int $id): InboundEmail
@@ -134,7 +150,9 @@ class InboundEmailSettings extends Component
         InboundEmail::failStale($this->organisation->id);
 
         $open = $this->openId === null ? null : InboundEmail::where('organisation_id', $this->organisation->id)->find($this->openId);
-        $raw = $open === null ? null : Storage::disk(Document::DISK)->get($open->raw_path);
+        $raw = $open !== null && $open->raw_path !== '' && Storage::disk(Document::DISK)->exists($open->raw_path)
+            ? Storage::disk(Document::DISK)->get($open->raw_path)
+            : null;
 
         return view('livewire.org.inbound-email-settings', [
             'configured' => (bool) config('services.inbound_email.domain') && array_filter((array) config('services.inbound_email.secrets')) !== [],

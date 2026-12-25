@@ -11,6 +11,7 @@ use App\Models\InboundAddress;
 use App\Models\InboundEmail;
 use App\Models\Organisation;
 use App\Models\User;
+use App\Services\InboundEmail\HtmlText;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
@@ -203,7 +204,7 @@ class InboundEmailTest extends TestCase
             ->assertSee('Held')
             ->call('toggle', $this->email()->id)
             ->assertSee('See attached.')
-            ->call('release', $this->email()->id)
+            ->call('accept', $this->email()->id)
             ->assertSee('Processed');
 
         $this->assertSame(1, $this->documents());
@@ -307,7 +308,7 @@ class InboundEmailTest extends TestCase
 
         Livewire::actingAs($this->admin)
             ->test(InboundEmailSettings::class, ['organisation' => $this->org])
-            ->call('release', $this->email()->id);
+            ->call('accept', $this->email()->id);
 
         $this->assertSame(2, $this->documents());
         $this->assertSame(InboundEmail::STATUS_PROCESSED, $this->email()->status);
@@ -316,15 +317,82 @@ class InboundEmailTest extends TestCase
     public function test_abandoned_messages_fail_and_can_be_retried(): void
     {
         $this->deliver($this->mime([['receipt.pdf', 'application/pdf', self::PDF]]));
-        InboundEmail::withoutGlobalScopes()->update(['status' => InboundEmail::STATUS_RECEIVED, 'updated_at' => now()->subHour()]);
+        InboundEmail::withoutGlobalScopes()->update(['status' => InboundEmail::STATUS_PROCESSING, 'updated_at' => now()->subHour()]);
 
         Livewire::actingAs($this->admin)
             ->test(InboundEmailSettings::class, ['organisation' => $this->org])
             ->assertSee('Failed')
-            ->call('release', $this->email()->id)
+            ->call('retry', $this->email()->id)
             ->assertSee('Processed');
 
         $this->assertSame(1, $this->documents());
         $this->assertNull($this->email()->released_at);
+    }
+
+    public function test_retry_cannot_approve_a_held_message(): void
+    {
+        $this->deliver($this->mime([['receipt.pdf', 'application/pdf', self::PDF]], auth: null));
+
+        Livewire::actingAs($this->admin)
+            ->test(InboundEmailSettings::class, ['organisation' => $this->org])
+            ->call('retry', $this->email()->id);
+
+        $this->assertSame(InboundEmail::STATUS_HELD, $this->email()->status);
+        $this->assertNull($this->email()->released_at);
+        $this->assertSame(0, $this->documents());
+    }
+
+    public function test_waiting_mail_is_not_expired_like_stuck_processing(): void
+    {
+        $this->deliver($this->mime([['receipt.pdf', 'application/pdf', self::PDF]]));
+        InboundEmail::withoutGlobalScopes()->update(['status' => InboundEmail::STATUS_RECEIVED, 'updated_at' => now()->subHours(2)]);
+
+        InboundEmail::failStale();
+        $this->assertSame(InboundEmail::STATUS_RECEIVED, $this->email()->status);
+
+        $this->deliver('ignored', $this->email()->delivery_key)->assertOk();
+        $this->assertSame(InboundEmail::STATUS_PROCESSED, $this->email()->status);
+    }
+
+    public function test_unknown_and_discarded_messages_keep_no_content(): void
+    {
+        $this->deliver($this->mime(), to: 'nobody@in.example.test');
+        $this->assertSame([], Storage::disk(Document::DISK)->files('inbound'));
+
+        $this->deliver($this->mime(auth: null));
+        Livewire::actingAs($this->admin)
+            ->test(InboundEmailSettings::class, ['organisation' => $this->org])
+            ->call('discard', $this->email()->id)
+            ->call('toggle', $this->email()->id)
+            ->assertSee('No text.');
+
+        $this->assertSame([], Storage::disk(Document::DISK)->files('inbound'));
+    }
+
+    public function test_attachments_past_the_limit_are_reported(): void
+    {
+        $this->deliver($this->mime(array_fill(0, 51, ['a.pdf', 'application/pdf', self::PDF])));
+
+        $this->assertSame(InboundEmail::STATUS_NEEDS_ATTENTION, $this->email()->status);
+        $this->assertStringContainsString('first 50', $this->email()->reason);
+    }
+
+    public function test_huge_hidden_blocks_do_not_erase_the_message(): void
+    {
+        $html = '<html><head><style>'.str_repeat(' ', 2_000_000).'</style></head><body><!-- x -->Total 23.45<script>bad()</script></body></html>';
+
+        $this->assertSame('Total 23.45', HtmlText::convert($html));
+    }
+
+    public function test_a_forwarded_message_body_can_be_the_receipt(): void
+    {
+        $outer = 'Authentication-Results: '.self::PASS."\r\nFrom: admin@example.com\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=o\r\n\r\n"
+            ."--o\r\nContent-Type: text/plain\r\n\r\nfyi\r\n--o\r\nContent-Type: message/rfc822\r\nContent-Disposition: attachment; filename=\"fwd.eml\"\r\n\r\n"
+            ."From: shop@shop.test\r\nSubject: Order\r\nContent-Type: text/plain\r\n\r\nTotal \$23.45\r\n--o--\r\n";
+
+        $this->deliver($outer);
+
+        $this->assertSame(1, $this->documents());
+        $this->assertSame(InboundEmail::STATUS_PROCESSED, $this->email()->status);
     }
 }

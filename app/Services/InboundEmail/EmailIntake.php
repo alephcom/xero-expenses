@@ -9,6 +9,7 @@ use App\Models\Organisation;
 use App\Services\Documents\DocumentStore;
 use App\Services\Documents\Extraction\QueueExtraction;
 use App\Services\Documents\UnsupportedDocumentException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
 
 /** Turns one stored email into documents. Safe to run again after a failure part way through. */
@@ -31,7 +32,8 @@ class EmailIntake
     public function process(InboundEmail $email): void
     {
         $organisation = Organisation::find($email->organisation_id);
-        $raw = Storage::disk(Document::DISK)->get($email->raw_path);
+        $disk = Storage::disk(Document::DISK);
+        $raw = $disk->exists($email->raw_path) ? $disk->get($email->raw_path) : null;
 
         if ($organisation === null || $raw === null) {
             $this->finish($email, InboundEmail::STATUS_FAILED, __('The stored message is missing.'));
@@ -59,7 +61,8 @@ class EmailIntake
             return;
         }
 
-        $attachments = array_slice($message->attachments(), 0, self::MAX_PARTS);
+        $all = $message->attachments();
+        $attachments = array_slice($all, 0, self::MAX_PARTS);
         $hasDocument = false;
 
         foreach ($attachments as $position => $attachment) {
@@ -71,7 +74,8 @@ class EmailIntake
             $this->body($email, $organisation, count($attachments), $message, $from, $released);
         }
 
-        $this->conclude($email);
+        $this->queueUnread($email);
+        $this->conclude($email, count($all) > self::MAX_PARTS);
     }
 
     /** Whether the part became (or already was) a document, or is waiting for room under the daily limit. */
@@ -110,7 +114,7 @@ class EmailIntake
         $text = $message->bodyText();
 
         // Without an amount there is no receipt here, only perhaps a link to one. Links are never fetched.
-        if (! preg_match('/(\$|€|£|\bCAD\b|\bUSD\b)\s?\d|\b\d{1,3}([ ,.]?\d{3})*[.,]\d{2}\b/u', $text)) {
+        if (! preg_match('/(\$|€|£|\bCAD\b|\bUSD\b)\s?\d|\b\d{1,3}([ ,.]?\d{3}){0,4}[.,]\d{2}\b/u', $text)) {
             return;
         }
 
@@ -144,18 +148,21 @@ class EmailIntake
 
     private function document(InboundEmail $email, Organisation $organisation, InboundEmailPart $part, string $contents, string $name, bool $released): bool
     {
-        if (! $released && $this->overDailyLimit($organisation, $contents)) {
-            $this->save($part, InboundEmailPart::OVER_LIMIT, __('The daily limit for emailed documents was reached.'));
-
-            return true;
-        }
-
         try {
-            $result = $this->store->storeEmail($organisation, $contents, $name, $email->id);
+            // Counting and storing together, so two workers cannot both take the last place.
+            $result = Cache::lock('inbound-email-limit:'.$organisation->id, 60)->block(30, fn () => ! $released && $this->overDailyLimit($organisation, $contents)
+                ? null
+                : $this->store->storeEmail($organisation, $contents, $name, $email->id));
         } catch (UnsupportedDocumentException $e) {
             $this->save($part, InboundEmailPart::UNSUPPORTED, $e->getMessage());
 
             return false;
+        }
+
+        if ($result === null) {
+            $this->save($part, InboundEmailPart::OVER_LIMIT, __('The daily limit for emailed documents was reached.'));
+
+            return true;
         }
 
         $part->document_id = $result->document->id;
@@ -166,6 +173,16 @@ class EmailIntake
         }
 
         return true;
+    }
+
+    /** Also covers a run that stopped between saving a document and queueing it. */
+    private function queueUnread(InboundEmail $email): void
+    {
+        foreach ($email->parts()->with('document')->get() as $part) {
+            if ($part->document?->status === Document::STATUS_RECEIVED) {
+                ($this->queueExtraction)($part->document);
+            }
+        }
     }
 
     private function overDailyLimit(Organisation $organisation, string $contents): bool
@@ -223,12 +240,13 @@ class EmailIntake
         return $email->parts()->where('outcome', InboundEmailPart::UNSUPPORTED)->exists();
     }
 
-    private function conclude(InboundEmail $email): void
+    private function conclude(InboundEmail $email, bool $truncated): void
     {
         $outcomes = $email->parts()->pluck('outcome');
 
         [$status, $reason] = match (true) {
             $outcomes->contains(InboundEmailPart::OVER_LIMIT) => [InboundEmail::STATUS_HELD, __('The daily limit for emailed documents was reached.')],
+            $truncated => [InboundEmail::STATUS_NEEDS_ATTENTION, __('Only the first :count attachments were read. Upload the others.', ['count' => self::MAX_PARTS])],
             $outcomes->contains(InboundEmailPart::UNSUPPORTED) => [InboundEmail::STATUS_NEEDS_ATTENTION, __('A file in this message could not be accepted.')],
             $outcomes->contains(InboundEmailPart::DOCUMENT) => [InboundEmail::STATUS_PROCESSED, null],
             default => [InboundEmail::STATUS_NEEDS_ATTENTION, __('No receipt was found. If the message only links to one, download it and upload it.')],

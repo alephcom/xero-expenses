@@ -31,6 +31,9 @@ class InboundAddress extends Model
     public static function rotate(Organisation $organisation): self
     {
         return DB::transaction(function () use ($organisation): self {
+            // One rotation at a time, so there is never more than one active address.
+            Organisation::query()->whereKey($organisation->id)->lockForUpdate()->first();
+
             static::withoutGlobalScopes()
                 ->where('organisation_id', $organisation->id)
                 ->whereNull('disabled_at')

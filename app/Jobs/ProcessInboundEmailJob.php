@@ -36,22 +36,38 @@ class ProcessInboundEmailJob implements ShouldQueue
 
     public function handle(EmailIntake $intake): void
     {
-        $email = InboundEmail::withoutGlobalScopes()->find($this->inboundEmailId);
+        // Claimed before any work, so it is not expired or discarded while being processed. A row
+        // already marked as processing was left by a worker that died; the lock keeps out live ones.
+        $claimed = InboundEmail::withoutGlobalScopes()
+            ->whereKey($this->inboundEmailId)
+            ->whereIn('status', [InboundEmail::STATUS_RECEIVED, InboundEmail::STATUS_PROCESSING])
+            ->update(['status' => InboundEmail::STATUS_PROCESSING, 'updated_at' => now()]);
 
-        if ($email === null || $email->status !== InboundEmail::STATUS_RECEIVED) {
+        if ($claimed === 0) {
             return;
         }
 
+        $email = InboundEmail::withoutGlobalScopes()->findOrFail($this->inboundEmailId);
         OrganisationContext::set($email->organisation_id);
 
-        $intake->process($email);
+        try {
+            $intake->process($email);
+        } catch (Throwable $e) {
+            // Waiting again until the queue retries it.
+            InboundEmail::withoutGlobalScopes()
+                ->whereKey($email->id)
+                ->where('status', InboundEmail::STATUS_PROCESSING)
+                ->update(['status' => InboundEmail::STATUS_RECEIVED, 'updated_at' => now()]);
+
+            throw $e;
+        }
     }
 
     public function failed(?Throwable $e): void
     {
         InboundEmail::withoutGlobalScopes()
             ->whereKey($this->inboundEmailId)
-            ->where('status', InboundEmail::STATUS_RECEIVED)
+            ->whereIn('status', [InboundEmail::STATUS_RECEIVED, InboundEmail::STATUS_PROCESSING])
             ->update(['status' => InboundEmail::STATUS_FAILED, 'reason' => __('The message could not be processed.'), 'updated_at' => now()]);
     }
 }

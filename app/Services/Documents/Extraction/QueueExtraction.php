@@ -4,6 +4,7 @@ namespace App\Services\Documents\Extraction;
 
 use App\Jobs\ExtractDocumentJob;
 use App\Models\Document;
+use Throwable;
 
 class QueueExtraction
 {
@@ -24,7 +25,14 @@ class QueueExtraction
             return false;
         }
 
-        ExtractDocumentJob::dispatch($document->organisation_id, $document->id);
+        try {
+            ExtractDocumentJob::dispatch($document->organisation_id, $document->id);
+        } catch (Throwable $e) {
+            // Put it back, so that trying again queues it.
+            Document::withoutGlobalScopes()->whereKey($document->id)->update(['status' => $document->status]);
+
+            throw $e;
+        }
 
         return true;
     }

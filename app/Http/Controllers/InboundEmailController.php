@@ -9,6 +9,7 @@ use App\Models\InboundEmail;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -50,42 +51,59 @@ class InboundEmailController extends Controller
         abort_unless(ctype_digit($timestamp) && abs(now()->getTimestamp() - (int) $timestamp) <= self::MAX_AGE_SECONDS, 401);
         abort_if($raw === '' || $key === '' || strlen($key) > 191, 422);
 
-        if (InboundEmail::withoutGlobalScopes()->where('delivery_key', $key)->exists()) {
+        $existing = InboundEmail::withoutGlobalScopes()->where('delivery_key', $key)->first();
+
+        if ($existing !== null) {
+            // The first attempt may have stored the message and then failed to queue it. The job
+            // ignores anything already dealt with.
+            if ($existing->status === InboundEmail::STATUS_RECEIVED) {
+                ProcessInboundEmailJob::dispatch($existing->id);
+            }
+
             return response()->json(['status' => 'already_received']);
         }
 
         $organisationId = $this->organisationFor($to);
-        $path = 'inbound/'.Str::ulid().'.eml';
         $disk = Storage::disk(Document::DISK);
+        // Mail for an unknown address is only listed, so strangers cannot fill the disk.
+        $path = $organisationId === null ? '' : 'inbound/'.Str::ulid().'.eml';
 
-        if (! $disk->put($path, $raw)) {
+        if ($path !== '' && ! $disk->put($path, $raw)) {
             throw new RuntimeException('Could not store an inbound message.');
         }
 
         try {
-            $email = InboundEmail::create([
-                'organisation_id' => $organisationId,
-                'delivery_key' => $key,
-                'recipient' => mb_substr(mb_scrub($to), 0, 191),
-                'envelope_from' => $from === '' ? null : mb_substr(mb_scrub($from), 0, 191),
-                'status' => $organisationId === null ? InboundEmail::STATUS_DISCARDED : InboundEmail::STATUS_RECEIVED,
-                'reason' => $organisationId === null ? 'Unknown or disabled address.' : null,
-                'raw_path' => $path,
-                'size' => strlen($raw),
-            ]);
-        } catch (Throwable $e) {
-            $disk->delete($path);
+            // Together, so the database queue never holds a message without its job.
+            DB::transaction(function () use ($organisationId, $key, $to, $from, $path, $raw): void {
+                $email = InboundEmail::create([
+                    'organisation_id' => $organisationId,
+                    'delivery_key' => $key,
+                    'recipient' => mb_substr(mb_scrub($to), 0, 191),
+                    'envelope_from' => $from === '' ? null : mb_substr(mb_scrub($from), 0, 191),
+                    'status' => $organisationId === null ? InboundEmail::STATUS_DISCARDED : InboundEmail::STATUS_RECEIVED,
+                    'reason' => $organisationId === null ? 'Unknown or disabled address.' : null,
+                    'raw_path' => $path,
+                    'size' => strlen($raw),
+                ]);
 
+                if ($organisationId !== null) {
+                    ProcessInboundEmailJob::dispatch($email->id);
+                }
+            });
+        } catch (UniqueConstraintViolationException) {
             // The same delivery arrived twice at once.
-            if ($e instanceof UniqueConstraintViolationException) {
-                return response()->json(['status' => 'already_received']);
+            if ($path !== '') {
+                $disk->delete($path);
+            }
+
+            return response()->json(['status' => 'already_received']);
+        } catch (Throwable $e) {
+            // Keep the file if the row was saved: a retry will queue it.
+            if ($path !== '' && ! InboundEmail::withoutGlobalScopes()->where('raw_path', $path)->exists()) {
+                $disk->delete($path);
             }
 
             throw $e;
-        }
-
-        if ($organisationId !== null) {
-            ProcessInboundEmailJob::dispatch($email->id);
         }
 
         return response()->json(['status' => 'stored']);

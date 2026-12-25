@@ -62,8 +62,28 @@ final class ParsedMessage
     /** The message as readable text. HTML is reduced to text, so nothing remote is ever loaded. */
     public function bodyText(): string
     {
-        $text = trim((string) $this->message->getTextContent());
-        $html = (string) $this->message->getHtmlContent();
+        $texts = [$this->textOf($this->message)];
+
+        // A forwarded message with nothing attached may itself be the receipt (one level deep).
+        foreach ($this->message->getAllAttachmentParts() as $part) {
+            if (mb_strtolower((string) $part->getContentType()) !== 'message/rfc822') {
+                continue;
+            }
+
+            $inner = Message::from((string) $part->getBinaryContentStream()?->getContents(), false);
+
+            if ($inner->getAllAttachmentParts() === []) {
+                $texts[] = $this->textOf($inner);
+            }
+        }
+
+        return trim(implode("\n\n", array_filter($texts)));
+    }
+
+    private function textOf(IMessage $message): string
+    {
+        $text = trim((string) $message->getTextContent());
+        $html = (string) $message->getHtmlContent();
         $fromHtml = $html === '' ? '' : HtmlText::convert($html);
 
         // Receipts often carry a stub text part ("view in your browser") beside the real HTML one.

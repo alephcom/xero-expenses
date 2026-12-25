@@ -92,7 +92,7 @@ Members can forward receipts to an address for their organisation. A Cloudflare 
 - Admins create or replace the address, manage allowed senders and handle held messages from **Documents → Email settings**.
 - At most `INBOUND_EMAIL_DAILY_LIMIT` (default 50) emailed documents are accepted per organisation per day; the rest are held.
 - Needs a worker on the `documents` queue, and the scheduler to mark abandoned messages as failed.
-- Stored messages are in `storage/app/private/documents/inbound`. Nothing deletes them.
+- Stored messages are in `storage/app/private/documents/inbound`. Discarding a message deletes its file, and mail for unknown addresses is listed without being saved. Nothing else deletes them.
 
 ## AI assistants (MCP)
 

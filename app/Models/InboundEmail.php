@@ -12,6 +12,8 @@ class InboundEmail extends Model
 
     public const STATUS_RECEIVED = 'received';
 
+    public const STATUS_PROCESSING = 'processing';
+
     public const STATUS_PROCESSED = 'processed';
 
     public const STATUS_HELD = 'held';
@@ -25,7 +27,11 @@ class InboundEmail extends Model
     /** The statuses an admin has to do something about. */
     public const ATTENTION_STATUSES = [self::STATUS_HELD, self::STATUS_NEEDS_ATTENTION, self::STATUS_FAILED];
 
+    /** Kept above the job's timeout and retries. */
     public const STALE_AFTER_MINUTES = 40;
+
+    /** A busy queue is not a lost message, so waiting mail gets much longer. */
+    public const WAITING_STALE_AFTER_MINUTES = 24 * 60;
 
     protected $fillable = [
         'organisation_id', 'delivery_key', 'recipient', 'envelope_from', 'header_from', 'subject', 'message_id',
@@ -46,6 +52,7 @@ class InboundEmail extends Model
     {
         return match ($this->status) {
             self::STATUS_RECEIVED => __('Waiting'),
+            self::STATUS_PROCESSING => __('Processing'),
             self::STATUS_PROCESSED => __('Processed'),
             self::STATUS_HELD => __('Held'),
             self::STATUS_NEEDS_ATTENTION => __('Needs attention'),
@@ -57,13 +64,20 @@ class InboundEmail extends Model
     /** Fail mail abandoned by a dead or missing worker, so it can be retried. */
     public static function failStale(?int $organisationId = null): void
     {
-        static::withoutGlobalScopes()
-            ->when($organisationId !== null, fn ($query) => $query->where('organisation_id', $organisationId))
-            ->where('status', self::STATUS_RECEIVED)
-            ->where('updated_at', '<', now()->subMinutes(self::STALE_AFTER_MINUTES))
-            ->update([
-                'status' => self::STATUS_FAILED,
-                'reason' => __('Processing did not finish. Check that the documents queue worker is running, then retry.'),
-            ]);
+        $limits = [
+            self::STATUS_PROCESSING => self::STALE_AFTER_MINUTES,
+            self::STATUS_RECEIVED => self::WAITING_STALE_AFTER_MINUTES,
+        ];
+
+        foreach ($limits as $status => $minutes) {
+            static::withoutGlobalScopes()
+                ->when($organisationId !== null, fn ($query) => $query->where('organisation_id', $organisationId))
+                ->where('status', $status)
+                ->where('updated_at', '<', now()->subMinutes($minutes))
+                ->update([
+                    'status' => self::STATUS_FAILED,
+                    'reason' => __('Processing did not finish. Check that the documents queue worker is running, then retry.'),
+                ]);
+        }
     }
 }

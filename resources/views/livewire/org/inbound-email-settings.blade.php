@@ -76,12 +76,12 @@
                                 <p class="flex gap-4 text-sm">
                                     <button type="button" class="underline" wire:click="toggle({{ $email->id }})">{{ $openId === $email->id ? __('Hide text') : __('Show text') }}</button>
                                     @if ($email->status === 'held')
-                                        <button type="button" class="underline" wire:click="release({{ $email->id }})" wire:confirm="{{ __('Read this message and its attachments?') }}">{{ __('Accept') }}</button>
+                                        <button type="button" class="underline" wire:click="accept({{ $email->id }})" wire:confirm="{{ __('Read this message and its attachments?') }}">{{ __('Accept') }}</button>
                                     @elseif ($email->status === 'failed')
-                                        <button type="button" class="underline" wire:click="release({{ $email->id }})">{{ __('Retry') }}</button>
+                                        <button type="button" class="underline" wire:click="retry({{ $email->id }})">{{ __('Retry') }}</button>
                                     @endif
                                     @if (in_array($email->status, \App\Models\InboundEmail::ATTENTION_STATUSES, true))
-                                        <button type="button" class="underline text-red-700" wire:click="discard({{ $email->id }})">{{ __('Discard') }}</button>
+                                        <button type="button" class="underline text-red-700" wire:click="discard({{ $email->id }})" wire:confirm="{{ __('Discard this message and delete its content?') }}">{{ __('Discard') }}</button>
                                     @endif
                                 </p>
                                 @if ($openId === $email->id)
