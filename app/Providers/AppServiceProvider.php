@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Http\Middleware\HoldAssistantConnectionLock;
 use App\Models\User;
+use App\Services\Documents\DocumentStore;
 use App\Support\OrganisationContext;
 use App\Support\QueueJobLog;
 use Carbon\CarbonInterval;
@@ -34,6 +35,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // Livewire's default upload limit (12 MB) is below the largest document we accept.
+        config(['livewire.temporary_file_upload.rules' => ['required', 'file', 'max:'.DocumentStore::MAX_KILOBYTES]]);
+
         // Debug pages expose environment values and stack traces.
         if ($this->app->isProduction() && config('app.debug')) {
             throw new \RuntimeException('APP_DEBUG must be false in production.');

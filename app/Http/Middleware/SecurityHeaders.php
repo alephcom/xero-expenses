@@ -28,6 +28,13 @@ class SecurityHeaders
         }
         $headers->set('Content-Security-Policy', $policy);
 
+        // The document page previews its own file in a frame. object-src is left out because it can
+        // stop the browser's built-in PDF viewer.
+        if ($request->routeIs('orgs.documents.file')) {
+            $headers->set('X-Frame-Options', 'SAMEORIGIN');
+            $headers->set('Content-Security-Policy', "frame-ancestors 'self'; base-uri 'none'; form-action 'none'");
+        }
+
         if ($request->isSecure()) {
             $headers->set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
         }

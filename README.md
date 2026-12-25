@@ -126,6 +126,9 @@ Expense data that an assistant reads is sent to the company that runs it. Read X
 - Keep the queue's **`retry_after`** above the sync job timeout (900s). The default is 960s; lowering it lets a long sync be picked up by a second worker.
 - The default database queue saves a change and its Xero job together. With Redis, SQS or Beanstalkd the job is sent just after the change is saved, so a crash or queue outage at that moment can leave a change that never reaches Xero. Saving it again sends it.
 - Run **`php artisan queue:restart`** after each deploy so workers load the new code. If a release has migrations, stop the workers before running `php artisan migrate` and start them afterwards.
+- **Document uploads:** set PHP **`upload_max_filesize=30M`** and **`post_max_size=60M`** (files chosen together are sent in one request), and raise the web server's body limit to match (Apache `LimitRequestBody`, nginx `client_max_body_size`). The PHP `fileinfo` extension is required.
+- Uploaded documents are stored in **`storage/app/private/documents`**. Back it up together with the database and `.env`.
+- Run **`php artisan migrate`** after deploying to create the document tables.
 
 ## Optional: seeded test user
 

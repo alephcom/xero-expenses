@@ -27,6 +27,11 @@ class OrganisationPolicy
         return $user->isOrganisationAdmin($organisation);
     }
 
+    public function manageDocuments(User $user, Organisation $organisation): bool
+    {
+        return $user->isMemberOf($organisation);
+    }
+
     public function manageMcpAccess(User $user, Organisation $organisation): bool
     {
         return $user->isOrganisationAdmin($organisation);
