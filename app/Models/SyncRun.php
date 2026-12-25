@@ -58,6 +58,13 @@ class SyncRun extends Model
     /**
      * Mark abandoned queued/running runs as failed so they stop blocking new syncs for the organisation.
      */
+    /** Queued or running for so long without progress that the next sync request will replace it. */
+    public function isStale(): bool
+    {
+        return in_array($this->status, [self::STATUS_QUEUED, self::STATUS_RUNNING], true)
+            && $this->updated_at->lt(now()->subMinutes(self::STALE_AFTER_MINUTES));
+    }
+
     public static function failStaleRuns(int $organisationId): void
     {
         static::withoutGlobalScopes()

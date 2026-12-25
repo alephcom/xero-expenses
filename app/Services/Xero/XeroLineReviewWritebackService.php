@@ -2,6 +2,7 @@
 
 namespace App\Services\Xero;
 
+use App\Enums\LineReviewPush;
 use App\Models\ExpenseLine;
 use App\Models\LineReview;
 use App\Models\Organisation;
@@ -16,15 +17,24 @@ class XeroLineReviewWritebackService
     ) {}
 
     /**
-     * Push billable-expense link and optional history note for a line review row.
+     * Push billable-expense link and optional history note for a line review row, or only one of them.
      *
      * @throws RequestException
      */
-    public function push(Organisation $organisation, LineReview $review): void
+    public function push(Organisation $organisation, LineReview $review, ?LineReviewPush $only = null): void
     {
-        $this->syncBillableExpense($organisation, $review);
-        $this->syncHistoryNoteIfNeeded($organisation, $review);
-        $this->syncService->refreshLinkedTransactionsForSource($organisation, $review->parent_transaction_id);
+        if ($only !== LineReviewPush::Note) {
+            $this->syncBillableExpense($organisation, $review);
+        }
+        if ($only !== LineReviewPush::Invoicing) {
+            $this->syncHistoryNoteIfNeeded($organisation, $review);
+        }
+
+        // A note changes no links, and refreshing them would undo invoicing changes still waiting to be sent.
+        if ($only === LineReviewPush::Note) {
+            return;
+        }
+        $this->syncService->refreshLinksAfterPush($organisation, $review);
     }
 
     /**
@@ -116,14 +126,7 @@ class XeroLineReviewWritebackService
             return;
         }
 
-        $description = ExpenseLine::withoutGlobalScopes()
-            ->where('organisation_id', $organisation->id)
-            ->where('source_kind', $review->source_kind)
-            ->where('parent_transaction_id', $review->parent_transaction_id)
-            ->where('line_item_id', $review->line_item_id)
-            ->value('description');
-
-        $composed = $this->composeHistoryDetails((string) $review->line_item_id, $description, (string) $notes);
+        $composed = $this->composeNote($review);
 
         if ($review->xero_last_pushed_notes === $composed) {
             return;
@@ -142,6 +145,23 @@ class XeroLineReviewWritebackService
         ]);
 
         $review->forceFill(['xero_last_pushed_notes' => $composed])->saveQuietly();
+    }
+
+    public function hasUnsentNote(LineReview $review): bool
+    {
+        return trim((string) $review->notes) !== '' && $review->xero_last_pushed_notes !== $this->composeNote($review);
+    }
+
+    private function composeNote(LineReview $review): string
+    {
+        $description = ExpenseLine::withoutGlobalScopes()
+            ->where('organisation_id', $review->organisation_id)
+            ->where('source_kind', $review->source_kind)
+            ->where('parent_transaction_id', $review->parent_transaction_id)
+            ->where('line_item_id', $review->line_item_id)
+            ->value('description');
+
+        return $this->composeHistoryDetails((string) $review->line_item_id, $description, (string) $review->notes);
     }
 
     private function composeHistoryDetails(string $lineItemId, ?string $expenseDescription, string $notes): string

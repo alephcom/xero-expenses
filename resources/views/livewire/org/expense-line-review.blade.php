@@ -562,10 +562,10 @@
                                                         wire:blur="updateNotes(@js($row->source_kind), @js($row->parent_transaction_id), @js($row->line_item_id), $event.target.value)"
                                                     />
                                                 </div>
-                                                @if (! empty($row->xero_push_error))
+                                                @if ($pushError = \App\Models\LineReview::describePushErrors($row->xero_push_error, $row->xero_note_push_error))
                                                     <div class="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800" role="alert">
                                                         <p class="font-medium">{{ __('Could not update Xero') }}</p>
-                                                        <p class="mt-1 text-red-700 whitespace-pre-wrap break-words">{{ $row->xero_push_error }}</p>
+                                                        <p class="mt-1 text-red-700 whitespace-pre-wrap break-words">{{ $pushError }}</p>
                                                     </div>
                                                 @endif
                                             </div>
