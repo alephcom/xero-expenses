@@ -51,12 +51,11 @@
                             <li wire:key="document-{{ $document->id }}">
                                 <a href="{{ route('orgs.documents.show', [$organisation, $document->public_id]) }}" wire:navigate class="block px-4 py-3 hover:bg-gray-50">
                                     <p class="font-medium text-gray-900 break-all">{{ $document->original_filename }}</p>
-                                    @php($read = $document->latestExtraction?->data)
-                                    @if ($read)
-                                        <p class="text-sm text-gray-700 break-all">{{ $read['supplier_name'] ?? '' }} @if (($read['total'] ?? '') !== '') · {{ $read['total'] }} {{ $read['currency'] ?? '' }} @endif</p>
+                                    @if ($document->supplier_name || $document->total !== null)
+                                        <p class="text-sm text-gray-700 break-all">{{ $document->supplier_name }} @if ($document->total !== null) · {{ \App\Services\Documents\DocumentFields::display($document->total) }} {{ $document->currency_code }} @endif</p>
                                     @endif
                                     <p class="text-xs text-gray-500">
-                                        <span @class(['font-semibold', 'text-red-700' => $document->status === 'failed', 'text-amber-700' => $document->status === 'needs_review'])>{{ $document->statusLabel() }}</span> ·
+                                        <span @class(['font-semibold', 'text-red-700' => $document->status === 'failed', 'text-amber-700' => $document->status === 'needs_review', 'text-green-700' => $document->status === 'ready'])>{{ $document->statusLabel() }}</span> ·
                                         {{ $document->created_at->timezone(config('app.timezone'))->toDayDateTimeString() }}
                                         · {{ \Illuminate\Support\Number::fileSize($document->size, precision: 1) }}
                                         @if ($document->uploader) · {{ $document->uploader->name }} @endif

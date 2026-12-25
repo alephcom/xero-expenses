@@ -6,7 +6,6 @@ use App\Models\Concerns\BelongsToOrganisation;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Document extends Model
 {
@@ -27,10 +26,15 @@ class Document extends Model
 
     public const STATUS_FAILED = 'failed';
 
+    /** Checked by a person. */
+    public const STATUS_READY = 'ready';
+
     public const PENDING_STATUSES = [self::STATUS_QUEUED, self::STATUS_EXTRACTING];
 
     /** Kept above the job's retries and backoff, so live work is never expired. */
     public const STALE_AFTER_MINUTES = 40;
+
+    protected $attributes = ['revision' => 0];
 
     /** Shown in the browser; anything else (HEIC) is offered as a download. */
     public const PREVIEWABLE_MIMES = ['application/pdf', 'image/jpeg', 'image/png', 'image/gif', 'image/webp'];
@@ -48,11 +52,42 @@ class Document extends Model
         'uploaded_by',
         'failure_message',
         'derived_path',
+        'kind',
+        'supplier_name',
+        'supplier_tax_number',
+        'supplier_qst_number',
+        'invoice_number',
+        'amounts_include_tax',
+        'document_date',
+        'due_date',
+        'currency_code',
+        'subtotal',
+        'gst',
+        'hst',
+        'pst',
+        'qst',
+        'tip',
+        'rounding',
+        'total',
+        'supplier_key',
+        'invoice_key',
+        'revision',
+        'edited_at',
+        'reviewed_by',
+        'reviewed_at',
     ];
 
     protected function casts(): array
     {
-        return ['size' => 'integer'];
+        return [
+            'size' => 'integer',
+            'revision' => 'integer',
+            'document_date' => 'date',
+            'due_date' => 'date',
+            'edited_at' => 'datetime',
+            'reviewed_at' => 'datetime',
+            ...array_fill_keys(['subtotal', 'gst', 'hst', 'pst', 'qst', 'tip', 'rounding', 'total'], 'decimal:4'),
+        ];
     }
 
     public function organisation(): BelongsTo
@@ -70,11 +105,6 @@ class Document extends Model
         return $this->hasMany(DocumentEvent::class);
     }
 
-    public function latestExtraction(): HasOne
-    {
-        return $this->hasOne(DocumentExtraction::class)->withoutGlobalScopes()->latestOfMany();
-    }
-
     public function statusLabel(): string
     {
         return match ($this->status) {
@@ -82,6 +112,7 @@ class Document extends Model
             self::STATUS_EXTRACTING => __('Reading'),
             self::STATUS_NEEDS_REVIEW => __('Needs review'),
             self::STATUS_FAILED => __('Failed'),
+            self::STATUS_READY => __('Ready'),
             default => __('Not read'),
         };
     }

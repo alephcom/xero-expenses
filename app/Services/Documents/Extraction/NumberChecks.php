@@ -148,12 +148,23 @@ class NumberChecks
 
     public static function cents(mixed $value): ?int
     {
-        $value = str_replace([',', '$', ' '], '', trim((string) $value));
+        $decimal = self::decimal($value);
 
-        return preg_match('/^-?\d{1,11}(\.\d{1,4})?$/', $value) ? (int) round((float) $value * 100) : null;
+        return $decimal === null ? null : (int) round((float) $decimal * 100);
     }
 
-    private static function date(string $value): ?Carbon
+    /** A plain decimal string, or null if the value is not an amount. */
+    public static function decimal(mixed $value): ?string
+    {
+        $value = (string) preg_replace('/[$\s\x{00A0}\x{202F}]+/u', '', (string) $value);
+
+        // "12,50" is a French decimal comma; "1,250" and "1,250.00" use commas for thousands.
+        $value = preg_match('/^-?\d+,\d{1,2}$/', $value) ? str_replace(',', '.', $value) : str_replace(',', '', $value);
+
+        return preg_match('/^-?\d{1,11}(\.\d{1,4})?$/', $value) ? $value : null;
+    }
+
+    public static function date(string $value): ?Carbon
     {
         if (! preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $value, $m) || ! checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
             return null;

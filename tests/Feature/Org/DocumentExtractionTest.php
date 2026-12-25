@@ -183,7 +183,8 @@ class DocumentExtractionTest extends TestCase
         $this->assertArrayNotHasKey('tools', $body);
 
         Livewire::actingAs($user)->test(DocumentReview::class, ['organisation' => $org, 'document' => $document->public_id])
-            ->assertSee('Corner Hardware')->assertSee('112.00')->assertSee('Read again');
+            ->assertSet('form.supplier_name', 'Corner Hardware')->assertSet('form.total', '112.00')
+            ->assertSet('lines.0.description', 'Screws')->assertSee('Read again');
     }
 
     public function test_text_from_a_document_is_escaped(): void
