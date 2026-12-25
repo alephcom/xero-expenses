@@ -17,6 +17,7 @@ use App\Services\InboundEmail\HtmlText;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -449,5 +450,29 @@ class InboundEmailTest extends TestCase
         }
 
         $this->assertSame(Document::STATUS_RECEIVED, Document::withoutGlobalScopes()->sole()->status);
+    }
+
+    public function test_a_simultaneous_delivery_queues_a_message_the_first_one_did_not(): void
+    {
+        Queue::fake();
+        $inserted = false;
+
+        // The other request commits its row after this one looked, and never queues its job.
+        DB::connection()->beforeStartingTransaction(function () use (&$inserted): void {
+            if ($inserted) {
+                return;
+            }
+
+            $inserted = true;
+            InboundEmail::create([
+                'organisation_id' => $this->org->id, 'delivery_key' => 'pending/race.eml', 'recipient' => 'x',
+                'status' => InboundEmail::STATUS_RECEIVED, 'raw_path' => 'inbound/first.eml', 'size' => 1,
+            ]);
+        });
+
+        $this->deliver($this->mime(), 'pending/race.eml')->assertOk()->assertJson(['status' => 'already_received']);
+
+        Queue::assertPushed(ProcessInboundEmailJob::class, 1);
+        $this->assertSame([], Storage::disk(Document::DISK)->files('inbound'));
     }
 }

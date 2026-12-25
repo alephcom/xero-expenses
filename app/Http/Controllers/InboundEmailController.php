@@ -51,16 +51,8 @@ class InboundEmailController extends Controller
         abort_unless(ctype_digit($timestamp) && abs(now()->getTimestamp() - (int) $timestamp) <= self::MAX_AGE_SECONDS, 401);
         abort_if($raw === '' || $key === '' || strlen($key) > 191, 422);
 
-        $existing = InboundEmail::withoutGlobalScopes()->where('delivery_key', $key)->first();
-
-        if ($existing !== null) {
-            // The first attempt may have stored the message and then failed to queue it. The job
-            // ignores anything already dealt with.
-            if ($existing->status === InboundEmail::STATUS_RECEIVED) {
-                ProcessInboundEmailJob::dispatch($existing->id);
-            }
-
-            return response()->json(['status' => 'already_received']);
+        if (($existing = $this->findDelivery($key)) !== null) {
+            return $this->alreadyReceived($existing);
         }
 
         $organisationId = $this->organisationFor($to);
@@ -90,13 +82,13 @@ class InboundEmailController extends Controller
                     ProcessInboundEmailJob::dispatch($email->id);
                 }
             });
-        } catch (UniqueConstraintViolationException) {
+        } catch (UniqueConstraintViolationException $e) {
             // The same delivery arrived twice at once.
             if ($path !== '') {
                 $disk->delete($path);
             }
 
-            return response()->json(['status' => 'already_received']);
+            return $this->alreadyReceived($this->findDelivery($key) ?? throw $e);
         } catch (Throwable $e) {
             // Keep the file if the row was saved: a retry will queue it.
             if ($path !== '' && ! InboundEmail::withoutGlobalScopes()->where('raw_path', $path)->exists()) {
@@ -107,6 +99,24 @@ class InboundEmailController extends Controller
         }
 
         return response()->json(['status' => 'stored']);
+    }
+
+    private function findDelivery(string $key): ?InboundEmail
+    {
+        return InboundEmail::withoutGlobalScopes()->where('delivery_key', $key)->first();
+    }
+
+    /**
+     * The first attempt may have stored the message and then failed to queue it, so a waiting
+     * message is queued again. The job ignores anything already dealt with.
+     */
+    private function alreadyReceived(InboundEmail $email): JsonResponse
+    {
+        if ($email->status === InboundEmail::STATUS_RECEIVED) {
+            ProcessInboundEmailJob::dispatch($email->id);
+        }
+
+        return response()->json(['status' => 'already_received']);
     }
 
     private function organisationFor(string $recipient): ?int
