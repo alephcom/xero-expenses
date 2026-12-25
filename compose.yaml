@@ -21,6 +21,8 @@ x-app: &app
     XERO_REDIRECT_URI: ${APP_URL:?Set APP_URL}/xero/callback
     # Only cloudflared can reach the web container, so whatever connects to it is the proxy.
     TRUSTED_PROXIES: "*"
+    # .env is shared with the app containers, but only cloudflared needs the tunnel's token.
+    TUNNEL_TOKEN: ""
   volumes:
     - app-storage:/var/www/html/storage/app
 
@@ -42,7 +44,10 @@ services:
   worker:
     <<: *app
     command: worker
-    stop_grace_period: 2m
+    # The PHP image stops with Apache's signal, which the worker ignores.
+    stop_signal: SIGTERM
+    # Longer than the longest job (a Xero sync, 900s), so a redeploy doesn't cut it off.
+    stop_grace_period: 16m
     depends_on:
       web:
         condition: service_healthy
@@ -50,6 +55,7 @@ services:
   scheduler:
     <<: *app
     command: scheduler
+    stop_signal: SIGTERM
     depends_on:
       web:
         condition: service_healthy

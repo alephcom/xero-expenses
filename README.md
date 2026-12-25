@@ -127,7 +127,7 @@ Expense data that an assistant reads is sent to the company that runs it. Read X
 4. **Deploy:** create a project from `compose.yaml`, with the variables in [`.env.docker.example`](.env.docker.example) as its `.env`. Migrations run when `web` starts.
 5. Sign in with the `XERO_BOOTSTRAP_EMAIL` account. For global admin: `docker compose exec --user www-data web php artisan users:admin you@example.com`.
 
-- **Update:** pull the new image and redeploy (`docker compose pull && docker compose up -d`).
+- **Update:** pull the new image and redeploy (`docker compose pull && docker compose up -d`). The worker finishes its current job before stopping, which can take a few minutes during a Xero sync.
 - **Backups:** the database (`db-data` volume), uploaded documents (`app-storage` volume) and `APP_KEY`, together. For example: `docker compose exec -T db sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysqldump --no-tablespaces -u "$MYSQL_USER" "$MYSQL_DATABASE"' > backup.sql`
 - **Other settings:** anything in `.env.example` can be added to `.env`.
 - **MCP:** set `PASSPORT_PRIVATE_KEY` and `PASSPORT_PUBLIC_KEY` (the contents of the keys made by `php artisan passport:keys`). Cloudflare Access or bot challenges on the hostname can block Claude.
