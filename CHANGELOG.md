@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Dependency updates:** Upgraded Composer and npm packages with known advisories, including Laravel 13.49, Livewire 3.8, Guzzle 7.19, league/commonmark, Symfony 7.4, Vite and axios 1.22, without new major versions of direct dependencies.
+
 ### Added
 
 - **AI assistant access (MCP):** With `MCP_ENABLED=true`, members can connect Claude or another assistant to `/mcp` and sign in with OAuth. Tools cover searching lines and contacts, sync status, marking lines reviewed, invoicing flags, notes and starting a sync, plus an interactive review table and two ready-made prompts. Organisation admins choose the access level on the dashboard (Off by default) and see recent assistant changes there. Invoicing and note changes need a preview and a confirmation. Users can disconnect assistants from their profile. Only for use with a Claude Team plan that is set not to train on your data.
