@@ -110,7 +110,7 @@ class DocumentInbox extends Component
         return view('livewire.org.document-inbox', [
             'documents' => Document::withoutGlobalScopes()
                 ->where('organisation_id', $this->organisation->id)
-                ->with('uploader')
+                ->with(['uploader', 'publication' => fn ($q) => $q->withoutGlobalScopes()->where('organisation_id', $this->organisation->id)])
                 ->orderByDesc('id')
                 ->paginate(25),
             'forwardTo' => config('services.inbound_email.domain')

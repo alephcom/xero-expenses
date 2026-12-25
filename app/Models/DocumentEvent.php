@@ -28,6 +28,12 @@ class DocumentEvent extends Model
 
     public const READING_RESTORED = 'reading_restored';
 
+    public const ATTACH_APPROVED = 'attach_approved';
+
+    public const ATTACHED = 'attached';
+
+    public const ATTACH_FAILED = 'attach_failed';
+
     protected $fillable = [
         'organisation_id',
         'document_id',
@@ -52,6 +58,9 @@ class DocumentEvent extends Model
             self::EDITED => __('Edited: :fields', ['fields' => implode(', ', array_map(fn ($k) => str_replace('_', ' ', $k), array_keys($this->meta['changes'] ?? [])))]),
             self::MARKED_READY => __('Marked as ready'),
             self::READING_RESTORED => __('Replaced with the latest reading'),
+            self::ATTACH_APPROVED => __('Approved attaching to Xero'),
+            self::ATTACHED => __('Attached to Xero'),
+            self::ATTACH_FAILED => __('Attaching to Xero failed'),
             default => $this->event,
         };
     }

@@ -6,6 +6,7 @@ use App\Models\Concerns\BelongsToOrganisation;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Document extends Model
 {
@@ -106,6 +107,11 @@ class Document extends Model
     public function events(): HasMany
     {
         return $this->hasMany(DocumentEvent::class);
+    }
+
+    public function publication(): HasOne
+    {
+        return $this->hasOne(XeroPublication::class);
     }
 
     public function statusLabel(): string

@@ -49,6 +49,16 @@ class XeroApiClient
     }
 
     /**
+     * Upload a file as the raw request body, which is how Xero takes attachments.
+     *
+     * @return array<string, mixed>
+     */
+    public function putFile(Organisation $organisation, string $path, string $contents, string $mime): array
+    {
+        return $this->jsonRequest($organisation, 'file', $path, [], ['contents' => $contents, 'mime' => $mime]);
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function delete(Organisation $organisation, string $path, array $query = []): array
@@ -131,6 +141,7 @@ class XeroApiClient
             'get' => $base->get($url, $query),
             'post' => $base->asJson()->post($url, $json ?? []),
             'put' => $base->asJson()->put($url, $json ?? []),
+            'file' => $base->withBody($json['contents'], $json['mime'])->put($url),
             'delete' => $base->delete($url, $query),
             default => throw new \InvalidArgumentException('Unsupported HTTP method: '.$method),
         };

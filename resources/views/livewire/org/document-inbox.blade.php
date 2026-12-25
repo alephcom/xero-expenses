@@ -78,6 +78,9 @@
                                         <span @class(['font-semibold', 'text-red-700' => $document->status === 'failed', 'text-amber-700' => $document->status === 'needs_review', 'text-green-700' => $document->status === 'ready'])>{{ $document->statusLabel() }}</span> ·
                                         {{ $document->created_at->timezone(config('app.timezone'))->toDayDateTimeString() }}
                                         · {{ \Illuminate\Support\Number::fileSize($document->size, precision: 1) }}
+                                        @if ($document->publication?->status === 'done') · <span class="text-green-800">{{ __('Attached to Xero') }}</span>
+                                        @elseif ($document->publication?->status === 'failed') · <span class="text-red-700">{{ __('Attaching failed') }}</span>
+                                        @endif
                                         @if ($document->uploader) · {{ $document->uploader->name }} @endif
                                     </p>
                                 </a>

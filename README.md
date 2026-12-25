@@ -159,6 +159,7 @@ Expense data that an assistant reads is sent to the company that runs it. Read X
 - Run a queue worker for the **`documents`** queue, for example `php artisan queue:work --queue=default,documents`, or a second worker for `documents` alone so a long Xero sync does not delay reading.
 - HEIC photos need `heif-convert` (Ubuntu: `apt install libheif-examples libheif-plugin-libde265`).
 - To measure accuracy on sample receipts without storing them: `php artisan documents:evaluate path/to/samples --model=claude-opus-5-6 --model=claude-haiku-5-5`. Put the right answers for `receipt.jpg` in `receipt.expected.json`, e.g. `{"supplier_name": "Corner Hardware", "document_date": "2026-03-01", "gst": "5.00", "total": "112.00"}`.
+- **Attaching to Xero:** on a document marked ready, choose a matching spend money transaction or bill and click **Attach**. Only transactions from your last syncs are searched. A file attached to Xero cannot be removed from this app. Attaching runs on the `default` queue.
 - Run **`php artisan migrate`** after deploying to create the document tables.
 
 ## Optional: seeded test user
