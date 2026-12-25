@@ -34,6 +34,10 @@
                 </ul>
             @endif
 
+            @if ($matchingDataStale)
+                <p class="rounded-md bg-amber-50 p-4 text-sm text-amber-900">{{ __('The last sync could not update the Xero data used for matching receipts. Run a sync again.') }}</p>
+            @endif
+
             @unless ($canRead)
                 <p class="rounded-md bg-amber-50 p-4 text-sm text-amber-900">{{ __('Documents are stored but not read: ANTHROPIC_API_KEY is not set.') }}</p>
             @endunless

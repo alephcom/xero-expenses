@@ -3,12 +3,14 @@
 namespace App\Console\Commands;
 
 use App\Exceptions\XeroReauthorizationRequiredException;
+use App\Jobs\Middleware\XeroOrganisationLock;
 use App\Jobs\SyncXeroOrganisationJob;
 use App\Models\Organisation;
 use App\Services\Xero\XeroSyncService;
 use App\Support\OrganisationContext;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Cache;
 
 class SyncXeroOrganisationCommand extends Command
 {
@@ -46,6 +48,17 @@ class SyncXeroOrganisationCommand extends Command
             return self::SUCCESS;
         }
 
+        // The same lock queued syncs and write-backs take, so two never change the organisation's data at once.
+        $timeout = (new SyncXeroOrganisationJob($organisation->id, $from, $to, $actingUserId))->timeout;
+        $overlap = XeroOrganisationLock::for($organisation->id, $timeout);
+        $lock = Cache::lock($overlap->getLockKey($this), $overlap->expiresAfter);
+
+        if (! $lock->get()) {
+            $this->components->error('Another Xero sync or update is running for this organisation. Try again shortly.');
+
+            return self::FAILURE;
+        }
+
         OrganisationContext::set($organisation->id);
 
         try {
@@ -54,6 +67,8 @@ class SyncXeroOrganisationCommand extends Command
             $this->components->error($e->getMessage());
 
             return self::FAILURE;
+        } finally {
+            $lock->release();
         }
 
         $this->components->info('Sync completed.');

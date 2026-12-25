@@ -3,14 +3,18 @@
 namespace Tests\Unit\Services\Xero;
 
 use App\Models\Organisation;
+use App\Models\SyncRun;
+use App\Models\User;
 use App\Models\XeroConnection;
 use App\Models\XeroTaxRate;
 use App\Models\XeroTransaction;
 use App\Services\Xero\XeroSyncService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -26,6 +30,9 @@ class XeroSyncServiceMirrorTest extends TestCase
 
     /** @var array<string, list<array<string, mixed>>> */
     private array $xero = [];
+
+    /** @var list<string> */
+    private array $failing = [];
 
     protected function setUp(): void
     {
@@ -63,6 +70,10 @@ class XeroSyncServiceMirrorTest extends TestCase
         Http::fake(function ($request) {
             $path = basename((string) parse_url($request->url(), PHP_URL_PATH));
             parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
+
+            if (in_array($path, $this->failing, true)) {
+                return Http::response(['Title' => 'boom'], 500);
+            }
 
             return Http::response([$path => (int) ($query['page'] ?? 1) > 1 ? [] : ($this->xero[$path] ?? [])]);
         });
@@ -141,8 +152,71 @@ class XeroSyncServiceMirrorTest extends TestCase
         $this->assertNull(XeroTransaction::withoutGlobalScopes()->where('organisation_id', $other->id)->sole()->removed_at);
 
         $this->artisan('xero:transactions', ['organisation' => 'mirror'])
-            ->expectsOutputToContain('Removed from Xero since first seen: 1')
+            ->expectsOutputToContain('not yet synced): 1')
             ->assertSuccessful();
+    }
+
+    public function test_a_tax_rate_failure_does_not_stop_the_expense_refresh(): void
+    {
+        $this->sync();
+        $this->failing = ['TaxRates'];
+        $this->xero['Invoices'][0]['Total'] = 75;
+
+        $this->sync();
+
+        $run = SyncRun::withoutGlobalScopes()->latest('id')->first();
+        $this->assertSame(SyncRun::STATUS_COMPLETED, $run->status);
+        $this->assertTrue($run->meta[SyncRun::META_MATCHING_FAILED]);
+        $this->assertSame(1, XeroTaxRate::withoutGlobalScopes()->count(), 'Earlier rates are kept.');
+        $this->assertSame('75.0000', $this->row(self::BILL)->total);
+    }
+
+    public function test_a_mirror_write_failure_does_not_stop_the_expense_refresh(): void
+    {
+        $this->xero['Accounts'][0]['Type'] = 'EXPENSE';
+        $this->xero['BankTransactions'][0]['LineItems'] = [[
+            'LineItemID' => (string) Str::uuid(), 'AccountID' => $this->xero['Accounts'][0]['AccountID'], 'LineAmount' => 100,
+        ]];
+        Schema::drop('xero_transactions');
+
+        $this->sync();
+
+        $this->assertSame(1, DB::table('expense_lines')->count());
+        $run = SyncRun::withoutGlobalScopes()->sole();
+        $this->assertSame(SyncRun::STATUS_COMPLETED, $run->status);
+        $this->assertTrue($run->meta[SyncRun::META_MATCHING_FAILED]);
+    }
+
+    public function test_a_zero_reference_is_kept(): void
+    {
+        $this->xero['Invoices'][0]['InvoiceNumber'] = '0';
+
+        $this->sync();
+
+        $this->assertSame('0', $this->row(self::BILL)->reference);
+    }
+
+    public function test_the_command_line_sync_waits_its_turn(): void
+    {
+        $user = User::factory()->create();
+        $this->organisation->users()->attach($user->id, ['role' => 'admin']);
+        $lock = Cache::lock('laravel-queue-overlap:xero-organisation:'.$this->organisation->id, 60);
+        $this->assertTrue($lock->get());
+        $arguments = ['organisation' => 'mirror', '--acting-user' => $user->id, '--from' => '2026-03-01', '--to' => '2026-03-31'];
+
+        $this->artisan('xero:sync', $arguments)->assertFailed();
+        Http::assertNothingSent();
+
+        $lock->release();
+        $this->artisan('xero:sync', $arguments)->assertSuccessful();
+        $this->assertTrue($lock->get(), 'The command releases the lock.');
+    }
+
+    public function test_the_summary_refuses_unclear_dates(): void
+    {
+        foreach (['2026-1-5', '2026-02-30', 'yesterday'] as $date) {
+            $this->artisan('xero:transactions', ['organisation' => 'mirror', '--from' => $date])->assertFailed();
+        }
     }
 
     public function test_the_dashboard_scope_check(): void
