@@ -70,7 +70,7 @@ class SetLineNote extends XeroWriteTool
                 'current_note' => $current['notes'],
                 'new_note' => $input['note'],
                 'effect' => 'The note is replaced here and permanently added to the transaction history in Xero.'
-                    .(mb_strwidth($input['note']) > self::XERO_NOTE_WIDTH ? ' It is too long for Xero, which will only get the beginning.' : ''),
+                    .(mb_strwidth($input['note']) > self::XERO_NOTE_WIDTH ? ' It may be too long for Xero, which would then only get the beginning.' : ''),
             ];
         }, function () use ($organisation, $user, $line, $input): ResponseFactory {
             $this->reviews->setNotes($organisation, $user, $line, $input['note'], LineReviewPush::Note);

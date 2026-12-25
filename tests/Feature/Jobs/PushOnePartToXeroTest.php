@@ -8,6 +8,7 @@ use App\Jobs\PushLineReviewToXeroJob;
 use App\Models\LineReview;
 use App\Models\Organisation;
 use App\Models\User;
+use App\Models\XeroConnection;
 use App\Services\ExpenseReview\LineReviewUpdater;
 use App\Services\Xero\XeroApiClient;
 use App\Services\Xero\XeroLineReviewWritebackService;
@@ -127,6 +128,26 @@ class PushOnePartToXeroTest extends TestCase
         $job(null)->failed(null);
         $this->review->refresh();
         $this->assertSame([$gaveUp, null], [$this->review->xero_push_error, $this->review->xero_note_push_error]);
+    }
+
+    public function test_a_push_the_queue_gave_up_on_leaves_what_reconnecting_will_send(): void
+    {
+        $connection = XeroConnection::withoutGlobalScopes()->create([
+            'organisation_id' => $this->organisation->id, 'access_token' => 'a', 'refresh_token' => 'r',
+            'expires_at' => now()->addHour(), 'token_type' => 'Bearer', 'scopes' => 'x', 'reauthorization_required_at' => now(),
+        ]);
+        $this->review->update(['xero_note_push_error' => XeroReauthorizationRequiredException::MESSAGE]);
+        $job = new PushLineReviewToXeroJob(
+            $this->organisation->id, 'spend', $this->review->parent_transaction_id, $this->review->line_item_id, only: LineReviewPush::Note,
+        );
+
+        $job->failed(null);
+        $this->assertSame(XeroReauthorizationRequiredException::MESSAGE, $this->review->refresh()->xero_note_push_error);
+
+        // Already reconnected, so this was the retry and nothing else will send it.
+        $connection->update(['reauthorization_required_at' => null]);
+        $job->failed(null);
+        $this->assertSame(PushLineReviewToXeroJob::GAVE_UP_MESSAGE, $this->review->refresh()->xero_note_push_error);
     }
 
     public function test_an_invoicing_push_leaves_other_lines_unsent_changes_alone(): void

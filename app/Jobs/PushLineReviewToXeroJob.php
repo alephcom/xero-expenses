@@ -152,7 +152,10 @@ class PushLineReviewToXeroJob implements ShouldQueue
                     LineReviewPush::Invoicing => $review->invoicing_push_pending_at !== null,
                     LineReviewPush::Note => $writeback->hasUnsentNote($review),
                 };
-                if ($unsent) {
+                // Reconnecting Xero sends it, and finds it by this error.
+                $waitsForReconnect = $review->{$part->errorColumn()} === XeroReauthorizationRequiredException::MESSAGE
+                    && ! $this->isConnected();
+                if ($unsent && ! $waitsForReconnect) {
                     $this->setError($review, $part, self::GAVE_UP_MESSAGE);
                 }
             }
@@ -170,13 +173,17 @@ class PushLineReviewToXeroJob implements ShouldQueue
             ->first();
     }
 
-    private function retryIfReconnected(LineReviewPush $part): bool
+    private function isConnected(): bool
     {
-        $restored = XeroConnection::withoutGlobalScopes()
+        return XeroConnection::withoutGlobalScopes()
             ->where('organisation_id', $this->organisationId)
             ->whereNull('reauthorization_required_at')
             ->exists();
-        if (! $restored || $this->reauthRetries >= self::MAX_REAUTH_RETRIES) {
+    }
+
+    private function retryIfReconnected(LineReviewPush $part): bool
+    {
+        if (! $this->isConnected() || $this->reauthRetries >= self::MAX_REAUTH_RETRIES) {
             return false;
         }
 
