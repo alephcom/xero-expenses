@@ -52,7 +52,7 @@ In the Xero developer portal, register **one** redirect URL used for both OpenID
 | `XERO_REDIRECT_URI` | Callback for both flows |
 | `XERO_ALLOW_OPEN_SIGNUP` | Default `false`: blocks self-serve sign-up unless the DB has no users yet or the user has a valid invitation. Set `true` only if you want a public, self-serve app. |
 | `XERO_SSO_SCOPES` | OpenID (default `openid profile email`) |
-| `XERO_SCOPES` | Accounting API scopes for sync (`offline_access`, transactions, contacts, settings, etc.) |
+| `XERO_SCOPES` | Accounting API scopes. Default `offline_access accounting.invoices accounting.banktransactions accounting.attachments accounting.contacts accounting.settings`. After changing it, an admin must **reconnect Xero** for each organisation; existing connections do not gain new scopes by themselves. `accounting.attachments` is for attaching receipts. |
 
 ### Mail
 

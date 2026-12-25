@@ -66,7 +66,7 @@ return [
         'token_url' => 'https://identity.xero.com/connect/token',
         'connections_url' => 'https://api.xero.com/connections',
         'api_base' => 'https://api.xero.com/api.xro/2.0',
-        'scopes' => explode(' ', env('XERO_SCOPES', 'offline_access accounting.transactions accounting.contacts accounting.settings')),
+        'scopes' => explode(' ', env('XERO_SCOPES', 'offline_access accounting.invoices accounting.banktransactions accounting.attachments accounting.contacts accounting.settings')),
         'sso' => [
             'remember' => filter_var(env('XERO_SSO_REMEMBER', false), FILTER_VALIDATE_BOOLEAN),
             'scopes' => explode(' ', env('XERO_SSO_SCOPES', 'openid profile email')),

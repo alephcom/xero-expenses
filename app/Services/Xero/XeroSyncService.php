@@ -10,6 +10,8 @@ use App\Models\Organisation;
 use App\Models\SyncRun;
 use App\Models\XeroAccount;
 use App\Models\XeroContact;
+use App\Models\XeroTaxRate;
+use App\Models\XeroTransaction;
 use App\Services\ExpenseReview\LineReviewUpdater;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -37,6 +39,9 @@ class XeroSyncService
             $this->touchSyncStep($syncRun, 'accounts');
             $this->syncAccounts($organisation);
             $expenseAccountIds = $this->expenseAccountIds($organisation);
+
+            $this->touchSyncStep($syncRun, 'tax_rates');
+            $this->syncTaxRates($organisation);
 
             $this->touchSyncStep($syncRun, 'contacts');
             $this->syncContactsPaged($organisation);
@@ -188,6 +193,7 @@ class XeroSyncService
                 'code' => $acc['Code'] ?? null,
                 'name' => $acc['Name'] ?? null,
                 'type' => $acc['Type'] ?? null,
+                'tax_type' => $acc['TaxType'] ?? null,
                 'created_at' => now(),
                 'updated_at' => now(),
             ];
@@ -197,6 +203,36 @@ class XeroSyncService
             XeroAccount::withoutGlobalScopes()->where('organisation_id', $organisation->id)->delete();
             foreach (array_chunk($rows, 250) as $chunk) {
                 XeroAccount::withoutGlobalScopes()->insert($chunk);
+            }
+        });
+    }
+
+    private function syncTaxRates(Organisation $organisation): void
+    {
+        $json = $this->client->get($organisation, 'TaxRates');
+        $rows = [];
+        foreach ($json['TaxRates'] ?? [] as $rate) {
+            $type = $rate['TaxType'] ?? null;
+            if (! $type) {
+                continue;
+            }
+            $rows[$type] = [
+                'organisation_id' => $organisation->id,
+                'tax_type' => (string) $type,
+                'name' => Str::limit((string) ($rate['Name'] ?? $type), 250),
+                'effective_rate' => isset($rate['EffectiveRate']) ? (float) $rate['EffectiveRate'] : null,
+                'components' => json_encode(array_values($rate['TaxComponents'] ?? [])),
+                'status' => $rate['Status'] ?? null,
+                'applies_to_expenses' => filter_var($rate['CanApplyToExpenses'] ?? false, FILTER_VALIDATE_BOOL),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ];
+        }
+
+        DB::transaction(function () use ($organisation, $rows): void {
+            XeroTaxRate::withoutGlobalScopes()->where('organisation_id', $organisation->id)->delete();
+            foreach (array_chunk(array_values($rows), 250) as $chunk) {
+                XeroTaxRate::withoutGlobalScopes()->insert($chunk);
             }
         });
     }
@@ -247,10 +283,13 @@ class XeroSyncService
     ): void {
         // Fetch everything before deleting so a failed Xero call leaves existing lines intact.
         $rows = [];
-        $this->collectSpendLines($organisation, $dateFrom, $dateTo, $expenseAccountIds, $rows);
-        $this->collectBillLines($organisation, $dateFrom, $dateTo, $expenseAccountIds, $rows);
+        $transactions = [];
+        $this->collectSpendLines($organisation, $dateFrom, $dateTo, $expenseAccountIds, $rows, $transactions);
+        $this->collectBillLines($organisation, $dateFrom, $dateTo, $expenseAccountIds, $rows, $transactions);
 
-        DB::transaction(function () use ($organisation, $dateFrom, $dateTo, $rows): void {
+        DB::transaction(function () use ($organisation, $dateFrom, $dateTo, $rows, $transactions): void {
+            $this->mirrorTransactions($organisation, $dateFrom, $dateTo, $transactions);
+
             ExpenseLine::withoutGlobalScopes()
                 ->where('organisation_id', $organisation->id)
                 ->whereBetween('occurred_on', [$dateFrom->toDateString(), $dateTo->toDateString()])
@@ -272,6 +311,7 @@ class XeroSyncService
         Carbon $dateTo,
         array $expenseAccountIds,
         array &$rows,
+        array &$transactions,
     ): void {
         $where = $this->bankTransactionsSpendWhere($dateFrom, $dateTo);
 
@@ -293,6 +333,11 @@ class XeroSyncService
                 $currency = $bt['CurrencyCode'] ?? $this->fallbackCurrency($organisation);
                 $reference = $bt['Reference'] ?? ($bt['BankAccount']['Name'] ?? null);
                 $lineItems = $bt['LineItems'] ?? [];
+                // Every transaction is kept for matching, before lines are filtered to expense accounts.
+                // Its own reference only: the bank account name used for display would confuse matching.
+                $transactions[(string) $parentId] = $this->transactionRow(
+                    $organisation, $bt, (string) $parentId, ExpenseLine::SOURCE_SPEND, $date, (string) $currency, $bt['Reference'] ?? null,
+                );
                 $parentContactId = $this->parentContactIdFromXeroContact(
                     isset($bt['Contact']) && is_array($bt['Contact']) ? $bt['Contact'] : null
                 );
@@ -322,6 +367,7 @@ class XeroSyncService
         Carbon $dateTo,
         array $expenseAccountIds,
         array &$rows,
+        array &$transactions,
     ): void {
         $where = $this->invoicesAccpayWhere($dateFrom, $dateTo);
 
@@ -347,6 +393,9 @@ class XeroSyncService
                 $currency = $inv['CurrencyCode'] ?? $this->fallbackCurrency($organisation);
                 $reference = $inv['InvoiceNumber'] ?? null;
                 $lineItems = $inv['LineItems'] ?? [];
+                $transactions[(string) $parentId] = $this->transactionRow(
+                    $organisation, $inv, (string) $parentId, ExpenseLine::SOURCE_BILL, $date, (string) $currency, $reference,
+                );
                 $parentContactId = $this->parentContactIdFromXeroContact(
                     isset($inv['Contact']) && is_array($inv['Contact']) ? $inv['Contact'] : null
                 );
@@ -363,6 +412,75 @@ class XeroSyncService
                     $rows
                 );
             }
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $source  A bank transaction or invoice from Xero
+     * @return array<string, mixed>
+     */
+    private function transactionRow(
+        Organisation $organisation,
+        array $source,
+        string $id,
+        string $sourceKind,
+        string $date,
+        string $currency,
+        mixed $reference,
+    ): array {
+        $contact = $source['Contact']['ContactID'] ?? null;
+        $updated = $source['UpdatedDateUTC'] ?? null;
+
+        return [
+            'organisation_id' => $organisation->id,
+            'xero_transaction_id' => $id,
+            'source_kind' => $sourceKind,
+            'occurred_on' => $date,
+            'total' => (float) ($source['Total'] ?? 0),
+            'total_tax' => isset($source['TotalTax']) ? (float) $source['TotalTax'] : null,
+            'currency_code' => $currency,
+            'xero_contact_id' => $contact ? (string) $contact : null,
+            'reference' => $reference ? Str::limit((string) $reference, 490) : null,
+            'status' => $source['Status'] ?? null,
+            'has_attachments' => filter_var($source['HasAttachments'] ?? false, FILTER_VALIDATE_BOOL),
+            'is_reconciled' => isset($source['IsReconciled']) ? filter_var($source['IsReconciled'], FILTER_VALIDATE_BOOL) : null,
+            'xero_updated_at' => $updated ? $this->parseXeroDate($updated)->utc()->toDateTimeString() : null,
+            'removed_at' => null,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ];
+    }
+
+    /**
+     * Update the local copy by Xero ID. A row dated in the synced range that Xero no longer returns was
+     * deleted or voided there (or moved out of the range, in which case the sync that covers it restores it).
+     *
+     * @param  array<string, array<string, mixed>>  $transactions  Keyed by Xero ID
+     */
+    private function mirrorTransactions(Organisation $organisation, Carbon $dateFrom, Carbon $dateTo, array $transactions): void
+    {
+        $inRange = XeroTransaction::withoutGlobalScopes()
+            ->where('organisation_id', $organisation->id)
+            ->current()
+            ->whereDate('occurred_on', '>=', $dateFrom->toDateString())
+            ->whereDate('occurred_on', '<=', $dateTo->toDateString())
+            ->pluck('xero_transaction_id', 'id');
+
+        $gone = $inRange->reject(fn (string $id) => isset($transactions[$id]))->keys();
+
+        foreach ($gone->chunk(500) as $ids) {
+            XeroTransaction::withoutGlobalScopes()->whereKey($ids->all())->update(['removed_at' => now()]);
+        }
+
+        foreach (array_chunk(array_values($transactions), 250) as $chunk) {
+            XeroTransaction::withoutGlobalScopes()->upsert(
+                $chunk,
+                ['organisation_id', 'xero_transaction_id'],
+                [
+                    'source_kind', 'occurred_on', 'total', 'total_tax', 'currency_code', 'xero_contact_id', 'reference',
+                    'status', 'has_attachments', 'is_reconciled', 'xero_updated_at', 'removed_at', 'updated_at',
+                ],
+            );
         }
     }
 
