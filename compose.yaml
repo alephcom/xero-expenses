@@ -1,0 +1,93 @@
+# Production setup behind a Cloudflare Tunnel. No ports are published on the host.
+# Settings come from a .env file next to this one: start from .env.docker.example.
+
+x-app: &app
+  image: ${APP_IMAGE:-ghcr.io/alephcom/xero-expenses:latest}
+  restart: unless-stopped
+  env_file: .env
+  environment: &app-env
+    APP_ENV: production
+    APP_DEBUG: "false"
+    LOG_CHANNEL: stderr
+    DB_CONNECTION: mysql
+    DB_HOST: db
+    DB_PORT: "3306"
+    DB_DATABASE: ${DB_DATABASE:-expenses}
+    DB_USERNAME: ${DB_USERNAME:-expenses}
+    DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+    SESSION_DRIVER: database
+    CACHE_STORE: database
+    QUEUE_CONNECTION: database
+    XERO_REDIRECT_URI: ${APP_URL:?Set APP_URL}/xero/callback
+    # Only cloudflared can reach the web container, so whatever connects to it is the proxy.
+    TRUSTED_PROXIES: "*"
+    # .env is shared with the app containers, but only cloudflared needs the tunnel's token.
+    TUNNEL_TOKEN: ""
+  volumes:
+    - app-storage:/var/www/html/storage/app
+
+services:
+  web:
+    <<: *app
+    command: web
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost/up"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+
+  # Xero syncs and document reading.
+  worker:
+    <<: *app
+    command: worker
+    # The PHP image stops with Apache's signal, which the worker ignores.
+    stop_signal: SIGTERM
+    # Longer than the longest job (a Xero sync, 900s), so a redeploy doesn't cut it off.
+    stop_grace_period: 16m
+    depends_on:
+      web:
+        condition: service_healthy
+
+  scheduler:
+    <<: *app
+    command: scheduler
+    stop_signal: SIGTERM
+    depends_on:
+      web:
+        condition: service_healthy
+
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${DB_DATABASE:-expenses}
+      MYSQL_USER: ${DB_USERNAME:-expenses}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    volumes:
+      - db-data:/var/lib/mysql
+    healthcheck:
+      # Over TCP, so the temporary server used while first creating the database doesn't count.
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysqladmin ping -h 127.0.0.1 -u \"$$MYSQL_USER\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 120s
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?Set TUNNEL_TOKEN}
+    depends_on:
+      web:
+        condition: service_healthy
+
+volumes:
+  app-storage:
+  db-data:

@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Review and correct documents:** Edit what was read (or type it in) beside the original. Warnings update as you edit, likely duplicates are linked, and **Mark as ready** requires warnings to be confirmed. Edits are logged, a later re-read never overwrites them, and nothing is sent to Xero.
 
+- **Docker setup:** A `Dockerfile`, `compose.yaml` (app, worker, scheduler, MySQL and a Cloudflare Tunnel), an image published by GitHub Actions, and a `TRUSTED_PROXIES` setting for running behind a reverse proxy.
+
 - **Receipts and invoices are read automatically:** With `ANTHROPIC_API_KEY` set, Claude reads each upload (supplier, number, date, currency, GST/HST/PST/QST, total and lines), the app checks the arithmetic and tax details, and the results show beside the document. Failed reads can be retried. HEIC photos are converted for reading and preview. `php artisan documents:evaluate` scores sample receipts. Needs a worker on the `documents` queue.
 
 - **Receipt and invoice upload:** Each organisation has a Documents page for uploading PDFs and images (up to 25 MB each), stored privately and viewable only by members. The same file is stored once per organisation. Reading the contents and sending to Xero are not built yet.
