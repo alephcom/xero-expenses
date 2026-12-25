@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Dependency updates:** Upgraded Composer and npm packages with known advisories, including Laravel 13.49, Livewire 3.8, Guzzle 7.19, league/commonmark, Symfony 7.4, Vite and axios 1.22, without new major versions of direct dependencies.
+
 ### Added
 
 - **Approve account requests from the dashboard:** Global admins (`users.is_admin`, set with `php artisan users:admin {email}`, `--revoke` to remove) see pending requests in an Account requests card. Approve picks any organisation and a role, and sends the normal invitation email; Decline closes the request. Who handled each request and the decision are recorded.
