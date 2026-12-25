@@ -34,6 +34,14 @@
                 </ul>
             @endif
 
+            @unless ($canRead)
+                <p class="rounded-md bg-amber-50 p-4 text-sm text-amber-900">{{ __('Documents are stored but not read: ANTHROPIC_API_KEY is not set.') }}</p>
+            @endunless
+
+            @if ($documents->contains(fn ($d) => in_array($d->status, \App\Models\Document::PENDING_STATUSES, true)))
+                <span class="sr-only" wire:poll.3s aria-hidden="true">{{ __('Reading status polling') }}</span>
+            @endif
+
             <div class="bg-white shadow-sm sm:rounded-lg">
                 @if ($documents->isEmpty())
                     <p class="p-6 text-sm text-gray-500">{{ __('No documents yet.') }}</p>
@@ -43,7 +51,12 @@
                             <li wire:key="document-{{ $document->id }}">
                                 <a href="{{ route('orgs.documents.show', [$organisation, $document->public_id]) }}" wire:navigate class="block px-4 py-3 hover:bg-gray-50">
                                     <p class="font-medium text-gray-900 break-all">{{ $document->original_filename }}</p>
+                                    @php($read = $document->latestExtraction?->data)
+                                    @if ($read)
+                                        <p class="text-sm text-gray-700 break-all">{{ $read['supplier_name'] ?? '' }} @if (($read['total'] ?? '') !== '') · {{ $read['total'] }} {{ $read['currency'] ?? '' }} @endif</p>
+                                    @endif
                                     <p class="text-xs text-gray-500">
+                                        <span @class(['font-semibold', 'text-red-700' => $document->status === 'failed', 'text-amber-700' => $document->status === 'needs_review'])>{{ $document->statusLabel() }}</span> ·
                                         {{ $document->created_at->timezone(config('app.timezone'))->toDayDateTimeString() }}
                                         · {{ \Illuminate\Support\Number::fileSize($document->size, precision: 1) }}
                                         @if ($document->uploader) · {{ $document->uploader->name }} @endif

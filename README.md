@@ -128,6 +128,10 @@ Expense data that an assistant reads is sent to the company that runs it. Read X
 - Run **`php artisan queue:restart`** after each deploy so workers load the new code. If a release has migrations, stop the workers before running `php artisan migrate` and start them afterwards.
 - **Document uploads:** set PHP **`upload_max_filesize=30M`** and **`post_max_size=60M`** (files chosen together are sent in one request), and raise the web server's body limit to match (Apache `LimitRequestBody`, nginx `client_max_body_size`). The PHP `fileinfo` extension is required.
 - Uploaded documents are stored in **`storage/app/private/documents`**. Back it up together with the database and `.env`.
+- **Reading documents:** set **`ANTHROPIC_API_KEY`** to have Claude read each upload (documents are then sent to Anthropic). Without it they are stored only.
+- Run a queue worker for the **`documents`** queue, for example `php artisan queue:work --queue=default,documents`, or a second worker for `documents` alone so a long Xero sync does not delay reading.
+- HEIC photos need `heif-convert` (Ubuntu: `apt install libheif-examples libheif-plugin-libde265`).
+- To measure accuracy on sample receipts without storing them: `php artisan documents:evaluate path/to/samples --model=claude-opus-5-6 --model=claude-haiku-5-5`. Put the right answers for `receipt.jpg` in `receipt.expected.json`, e.g. `{"supplier_name": "Corner Hardware", "document_date": "2026-03-01", "gst": "5.00", "total": "112.00"}`.
 - Run **`php artisan migrate`** after deploying to create the document tables.
 
 ## Optional: seeded test user

@@ -16,12 +16,24 @@ class DocumentFileController extends Controller
         $record = Document::findForOrganisation($organisation, $document);
         $disk = Storage::disk(Document::DISK);
 
-        abort_unless($disk->exists($record->storage_path), 404);
+        $download = $request->boolean('download');
+        $path = $record->storage_path;
+        $mime = $record->mime;
+        $name = $record->original_filename;
 
-        $inline = in_array($record->mime, Document::PREVIEWABLE_MIMES, true) && ! $request->boolean('download');
+        // Show the converted copy of a HEIC photo; downloads always give the original.
+        if (! $download && $record->derived_path !== null) {
+            $path = $record->derived_path;
+            $mime = 'image/jpeg';
+            $name = pathinfo($name, PATHINFO_FILENAME).'.jpg';
+        }
 
-        return $disk->response($record->storage_path, $record->original_filename, [
-            'Content-Type' => $record->mime,
+        abort_unless($disk->exists($path), 404);
+
+        $inline = in_array($mime, Document::PREVIEWABLE_MIMES, true) && ! $download;
+
+        return $disk->response($path, $name, [
+            'Content-Type' => $mime,
             'Cache-Control' => 'private, no-store',
         ], $inline ? 'inline' : 'attachment');
     }
