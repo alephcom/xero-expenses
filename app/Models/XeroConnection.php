@@ -35,6 +35,13 @@ class XeroConnection extends Model
         return $this->belongsTo(Organisation::class);
     }
 
+    /** True when receipts could be attached after reconnecting, but cannot with what was granted. */
+    public function lacksAttachmentScope(): bool
+    {
+        return in_array('accounting.attachments', (array) config('services.xero.scopes'), true)
+            && ! in_array('accounting.attachments', preg_split('/\s+/', (string) $this->scopes, -1, PREG_SPLIT_NO_EMPTY) ?: [], true);
+    }
+
     public function needsReauthorization(): bool
     {
         return $this->reauthorization_required_at !== null;

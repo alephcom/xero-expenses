@@ -16,6 +16,7 @@ class XeroAccount extends Model
         'code',
         'name',
         'type',
+        'tax_type',
     ];
 
     public function organisation(): BelongsTo
