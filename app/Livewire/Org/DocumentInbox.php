@@ -107,7 +107,7 @@ class DocumentInbox extends Component
         return view('livewire.org.document-inbox', [
             'documents' => Document::withoutGlobalScopes()
                 ->where('organisation_id', $this->organisation->id)
-                ->with(['uploader', 'latestExtraction'])
+                ->with('uploader')
                 ->orderByDesc('id')
                 ->paginate(25),
             'canRead' => DocumentExtractor::isConfigured(),

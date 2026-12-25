@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Models\Document;
 use App\Models\DocumentExtraction;
+use App\Services\Documents\DocumentFields;
 use App\Services\Documents\Extraction\DocumentExtractor;
 use App\Services\Documents\Extraction\ExtractionException;
 use App\Services\Documents\Extraction\ExtractionResult;
@@ -41,7 +42,7 @@ class ExtractDocumentJob implements ShouldQueue
         return [(new WithoutOverlapping((string) $this->documentId))->releaseAfter(60)->expireAfter($this->timeout + 60)];
     }
 
-    public function handle(DocumentExtractor $extractor, FilePreparer $preparer, NumberChecks $checks): void
+    public function handle(DocumentExtractor $extractor, FilePreparer $preparer, NumberChecks $checks, DocumentFields $fields): void
     {
         $document = $this->document();
 
@@ -84,6 +85,7 @@ class ExtractDocumentJob implements ShouldQueue
         }
 
         $this->record($document, $result, $checks->run($result->data), null);
+        $fields->applyReading($document, $result->data);
         $document->update(['status' => Document::STATUS_NEEDS_REVIEW, 'failure_message' => null]);
     }
 
