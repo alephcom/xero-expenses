@@ -3,8 +3,11 @@
 namespace App\Queries\ExpenseReview;
 
 use App\Models\XeroContact;
+use App\Support\ExpenseLineKey;
+use App\Support\TextSearch;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 class ExpenseLineReviewListQuery
@@ -45,47 +48,134 @@ class ExpenseLineReviewListQuery
             ->all();
     }
 
-    public function paginate(ExpenseLineReviewListCriteria $criteria, int $perPage = 25): LengthAwarePaginator
+    public function paginate(ExpenseLineReviewListCriteria $criteria, int $perPage = 25, ?int $page = null): LengthAwarePaginator
     {
-        $query = $this->baseQuery($criteria);
-
-        return $query
-            ->select([
-                'el.id',
-                'el.source_kind',
-                'el.parent_transaction_id',
-                'el.line_item_id',
-                'el.occurred_on',
-                'el.line_amount',
-                'el.currency_code',
-                'el.account_code',
-                'el.description',
-                'el.parent_reference',
-                'el.parent_contact_id',
-                'xa.name as account_name',
-                'xc_parent.name as parent_contact_name',
-                'ltl.contact_id as linked_contact_id',
-                'ltl.target_transaction_id as billable_link_target_transaction_id',
-                'xc_link.name as linked_contact_name',
-                'lr.id as review_id',
-                'lr.is_reviewed as is_reviewed',
-                'lr.needs_invoicing',
-                'lr.selected_contact_id',
-                'lr.notes',
-                'lr.xero_push_error',
-                'xc_sel.name as selected_contact_name',
-            ])
+        return $this->selectRows($this->baseQuery($criteria))
             ->orderBy($this->sortSqlColumn($criteria->sortColumn), $this->sortDirectionSql($criteria->sortDirection))
             ->orderBy('el.parent_transaction_id')
             ->orderBy('el.line_item_id')
-            ->paginate($perPage);
+            ->paginate($perPage, page: $page);
+    }
+
+    /**
+     * The same rows as {@see self::paginate()} for specific lines, whatever their date.
+     *
+     * @param  list<ExpenseLineKey>  $lines
+     * @return Collection<int, object>
+     */
+    public function forLines(int $organisationId, array $lines): Collection
+    {
+        if ($lines === []) {
+            return collect();
+        }
+
+        return $this->selectRows($this->joinedQuery($organisationId))
+            ->where(function ($query) use ($lines): void {
+                foreach ($lines as $line) {
+                    $query->orWhere(fn ($q) => $q->where('el.source_kind', $line->sourceKind)
+                        ->where('el.parent_transaction_id', $line->parentTransactionId)
+                        ->where('el.line_item_id', $line->lineItemId));
+                }
+            })
+            ->orderBy('el.occurred_on')
+            ->orderBy('el.id')
+            ->get();
+    }
+
+    private function selectRows(Builder $query): Builder
+    {
+        return $query->select([
+            'el.id',
+            'el.source_kind',
+            'el.parent_transaction_id',
+            'el.line_item_id',
+            'el.occurred_on',
+            'el.line_amount',
+            'el.currency_code',
+            'el.account_code',
+            'el.description',
+            'el.parent_reference',
+            'el.parent_contact_id',
+            'xa.name as account_name',
+            'xc_parent.name as parent_contact_name',
+            'ltl.contact_id as linked_contact_id',
+            'ltl.target_transaction_id as billable_link_target_transaction_id',
+            'xc_link.name as linked_contact_name',
+            'lr.id as review_id',
+            'lr.is_reviewed as is_reviewed',
+            'lr.needs_invoicing',
+            'lr.selected_contact_id',
+            'lr.notes',
+            'lr.xero_push_error',
+            'lr.xero_note_push_error',
+            'xc_sel.name as selected_contact_name',
+        ]);
+    }
+
+    /**
+     * Sum of every matching line (not just one page), per currency.
+     *
+     * @return array<string, string> currency code => amount with two decimals
+     */
+    public function totalsByCurrency(ExpenseLineReviewListCriteria $criteria): array
+    {
+        return $this->baseQuery($criteria)
+            ->groupBy('el.currency_code')
+            ->orderBy('el.currency_code')
+            ->selectRaw('el.currency_code, SUM(el.line_amount) as total')
+            ->get()
+            ->mapWithKeys(fn (object $row): array => [
+                (string) $row->currency_code => number_format((float) $row->total, 2, '.', ''),
+            ])
+            ->all();
     }
 
     private function baseQuery(ExpenseLineReviewListCriteria $c): Builder
     {
-        $query = DB::table('expense_lines as el')
-            ->where('el.organisation_id', $c->organisationId)
-            ->whereBetween('el.occurred_on', [$c->dateFrom, $c->dateTo])
+        $query = $this->joinedQuery($c->organisationId)
+            ->whereBetween('el.occurred_on', [$c->dateFrom, $c->dateTo]);
+
+        if ($c->hasLink === 'yes') {
+            $query->whereNotNull('ltl.id');
+        } elseif ($c->hasLink === 'no') {
+            $query->whereNull('ltl.id');
+        }
+
+        if ($c->needsInvoicing === 'yes') {
+            $query->where('lr.needs_invoicing', true);
+        } elseif ($c->needsInvoicing === 'no') {
+            $query->where(function ($q): void {
+                $q->whereNull('lr.id')->orWhere('lr.needs_invoicing', false);
+            });
+        }
+
+        if ($c->reviewed === 'yes') {
+            $query->where('lr.is_reviewed', true);
+        } elseif ($c->reviewed === 'no') {
+            $query->where(function ($q): void {
+                $q->whereNull('lr.id')->orWhere('lr.is_reviewed', false);
+            });
+        }
+
+        if ($c->search !== '') {
+            TextSearch::whereContains($query, [
+                'el.description',
+                'el.parent_reference',
+                'el.account_code',
+                'xc_sel.name',
+                'xc_link.name',
+                'xc_parent.name',
+                'xa.name',
+            ], $c->search);
+        }
+
+        return $query;
+    }
+
+    private function joinedQuery(int $organisationId): Builder
+    {
+        return DB::table('expense_lines as el')
+            ->where('el.organisation_id', $organisationId)
             ->leftJoin('linked_transaction_lines as ltl', function ($join): void {
                 $join->on('ltl.organisation_id', '=', 'el.organisation_id')
                     ->on('ltl.source_transaction_id', '=', 'el.parent_transaction_id')
@@ -113,43 +203,6 @@ class ExpenseLineReviewListQuery
                 $join->on('xa.organisation_id', '=', 'el.organisation_id')
                     ->whereRaw('el.account_id IS NOT NULL AND LOWER(xa.xero_account_id) = LOWER(el.account_id)');
             });
-
-        if ($c->hasLink === 'yes') {
-            $query->whereNotNull('ltl.id');
-        } elseif ($c->hasLink === 'no') {
-            $query->whereNull('ltl.id');
-        }
-
-        if ($c->needsInvoicing === 'yes') {
-            $query->where('lr.needs_invoicing', true);
-        } elseif ($c->needsInvoicing === 'no') {
-            $query->where(function ($q): void {
-                $q->whereNull('lr.id')->orWhere('lr.needs_invoicing', false);
-            });
-        }
-
-        if ($c->reviewed === 'yes') {
-            $query->where('lr.is_reviewed', true);
-        } elseif ($c->reviewed === 'no') {
-            $query->where(function ($q): void {
-                $q->whereNull('lr.id')->orWhere('lr.is_reviewed', false);
-            });
-        }
-
-        if ($c->search !== '') {
-            $term = '%'.addcslashes($c->search, '%_\\').'%';
-            $query->where(function ($q) use ($term): void {
-                $q->where('el.description', 'like', $term)
-                    ->orWhere('el.parent_reference', 'like', $term)
-                    ->orWhere('el.account_code', 'like', $term)
-                    ->orWhere('xc_sel.name', 'like', $term)
-                    ->orWhere('xc_link.name', 'like', $term)
-                    ->orWhere('xc_parent.name', 'like', $term)
-                    ->orWhere('xa.name', 'like', $term);
-            });
-        }
-
-        return $query;
     }
 
     private function sortSqlColumn(string $sortColumn): string

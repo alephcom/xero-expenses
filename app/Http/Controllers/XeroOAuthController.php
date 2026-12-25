@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\LineReviewPush;
 use App\Enums\OrganisationMembershipSource;
 use App\Enums\OrganisationRole;
 use App\Exceptions\XeroReauthorizationRequiredException;
@@ -10,6 +11,7 @@ use App\Models\LineReview;
 use App\Models\Organisation;
 use App\Models\XeroConnection;
 use App\Services\Xero\XeroOAuthService;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -19,6 +21,8 @@ use Throwable;
 
 class XeroOAuthController extends Controller
 {
+    private const RETRY_STAGGER_SECONDS = 6;
+
     public function redirect(Request $request, XeroOAuthService $oauth): RedirectResponse
     {
         $this->authorize('connect-xero');
@@ -114,6 +118,9 @@ class XeroOAuthController extends Controller
                 $org->users()->syncWithoutDetaching([$user->id]);
             }
 
+            // Before the new tokens are saved, as syncs work again from then on.
+            $this->protectReauthFailedPushes($org);
+
             XeroConnection::withoutGlobalScopes()->updateOrCreate(
                 ['organisation_id' => $org->id],
                 [
@@ -140,21 +147,56 @@ class XeroOAuthController extends Controller
         return redirect()->route('dashboard')->with('status', __('Xero organisations connected.'));
     }
 
-
     /**
      * Write-backs that failed only because the connection had expired are retried once it is restored.
      */
     private function retryReauthFailedPushes(Organisation $org): void
     {
-        LineReview::withoutGlobalScopes()
-            ->where('organisation_id', $org->id)
-            ->where('xero_push_error', XeroReauthorizationRequiredException::MESSAGE)
+        $this->reauthFailedPushes($org)
             ->get()
             // Pushes share one per-organisation lock and each holds it for a few seconds, so stagger them
             // rather than queueing them all behind each other.
             ->each(fn (LineReview $r, int $i) => PushLineReviewToXeroJob::dispatch(
-                $org->id, $r->source_kind, $r->parent_transaction_id, $r->line_item_id,
-            )->delay($i * 6));
+                $org->id, $r->source_kind, $r->parent_transaction_id, $r->line_item_id, 0, $this->reauthFailedPart($r),
+            )->delay($i * self::RETRY_STAGGER_SECONDS));
+    }
+
+    /**
+     * Reconnecting may have taken a while. Keep syncs off changes that were never sent until the last retry
+     * has had its turn.
+     */
+    private function protectReauthFailedPushes(Organisation $org): void
+    {
+        $failed = $this->reauthFailedPushes($org);
+
+        (clone $failed)->whereNotNull('invoicing_push_pending_at')->update([
+            'invoicing_push_pending_at' => now()->addSeconds($failed->count() * self::RETRY_STAGGER_SECONDS),
+        ]);
+    }
+
+    /**
+     * @return Builder<LineReview>
+     */
+    private function reauthFailedPushes(Organisation $org): Builder
+    {
+        return LineReview::withoutGlobalScopes()
+            ->where('organisation_id', $org->id)
+            ->where(function (Builder $q): void {
+                foreach (LineReviewPush::cases() as $part) {
+                    $q->orWhere($part->errorColumn(), XeroReauthorizationRequiredException::MESSAGE);
+                }
+            });
+    }
+
+    /** The only part to retry, or null for all of them. */
+    private function reauthFailedPart(LineReview $review): ?LineReviewPush
+    {
+        $failed = array_values(array_filter(
+            LineReviewPush::cases(),
+            fn (LineReviewPush $part): bool => $review->{$part->errorColumn()} === XeroReauthorizationRequiredException::MESSAGE,
+        ));
+
+        return count($failed) === 1 ? $failed[0] : null;
     }
 
     private function uniqueSlug(string $base): string
