@@ -215,6 +215,57 @@ class DocumentReviewTest extends TestCase
         $this->assertSame('150.0000', $document->refresh()->total);
     }
 
+    public function test_a_duplicate_that_appears_after_ticking_must_be_seen_first(): void
+    {
+        $document = $this->document($this->reading(['total' => '130.00']));
+        $component = $this->review($document)->set('accept', true);
+
+        $this->document($this->reading(['total' => '130.00']), name: 'late.pdf');
+
+        $component->call('markReady')->assertHasErrors('accept')->assertSee('late.pdf')->assertSet('accept', false);
+        $this->assertSame(Document::STATUS_NEEDS_REVIEW, $document->refresh()->status);
+
+        $component->set('accept', true)->call('markReady')->assertHasNoErrors();
+        $this->assertSame(Document::STATUS_READY, $document->refresh()->status);
+    }
+
+    public function test_an_old_page_cannot_replace_newer_edits_with_the_reading(): void
+    {
+        $document = $this->document($this->reading());
+        $this->review($document)->set('form.total', '150.00')->call('save');
+        $old = $this->review($document);
+        $this->review($document)->set('form.total', '160.00')->call('save');
+
+        $old->call('useReading')->assertSee('nothing was replaced')->assertSet('form.total', '160.00');
+
+        $this->assertSame('160.0000', $document->refresh()->total);
+    }
+
+    public function test_values_the_form_cannot_hold_stay_as_warnings(): void
+    {
+        $line = ['description' => 'x', 'quantity' => '', 'unit_amount' => '', 'amount' => '0.00'];
+        $document = $this->document($this->reading(['subtotal' => 'smudged', 'lines' => array_fill(0, DocumentFields::MAX_LINES + 1, $line)]));
+
+        $this->review($document)
+            ->assertSee('could not be read from the document')
+            ->assertSee('only the first 200 are kept')
+            ->call('markReady')->assertHasErrors('accept')
+            ->set('form.subtotal', '100.00')
+            ->assertDontSee('could not be read from the document');
+    }
+
+    public function test_an_older_duplicate_is_found_behind_a_long_supplier_history(): void
+    {
+        $this->document($this->reading(), name: 'oldest.pdf');
+        $filler = $this->document($this->reading(['invoice_number' => 'F', 'total' => '1.00']));
+        for ($i = 0; $i < 60; $i++) {
+            $copy = $filler->replicate();
+            $copy->fill(['public_id' => (string) Str::ulid(), 'sha256' => hash('sha256', (string) $i)])->save();
+        }
+
+        $this->review($this->document($this->reading()))->assertSee('same supplier and number as oldest.pdf');
+    }
+
     public function test_amounts_accept_common_formats(): void
     {
         $this->assertSame('12.50', NumberChecks::decimal('12,50'));

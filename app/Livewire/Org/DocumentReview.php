@@ -3,7 +3,6 @@
 namespace App\Livewire\Org;
 
 use App\Models\Document;
-use App\Models\DocumentEvent;
 use App\Models\DocumentExtraction;
 use App\Models\Organisation;
 use App\Services\Documents\DocumentEditor;
@@ -43,6 +42,14 @@ class DocumentReview extends Component
     public array $lines = [];
 
     public bool $accept = false;
+
+    /** The warnings and duplicates last shown, so only those can be confirmed. */
+    #[Locked]
+    public array $shownWarnings = [];
+
+    /** The reading last shown, so "use the reading" cannot apply one nobody saw. */
+    #[Locked]
+    public ?int $shownReadingId = null;
 
     public ?string $notice = null;
 
@@ -128,8 +135,11 @@ class DocumentReview extends Component
         }
 
         $warnings = $this->warnings($document, $fields, $checks, $duplicates);
+        $unseen = array_diff($this->signature($document, $warnings, $fields, $duplicates), $this->shownWarnings);
 
-        if ($warnings !== [] && ! $this->accept) {
+        if ($warnings !== [] && (! $this->accept || $unseen !== [])) {
+            $this->accept = false;
+
             throw ValidationException::withMessages(['accept' => __('Check the warnings, then tick the box to confirm.')]);
         }
 
@@ -137,24 +147,25 @@ class DocumentReview extends Component
     }
 
     /** Throw away edits and take the latest reading again. */
-    public function useReading(DocumentFields $fields): void
+    public function useReading(DocumentEditor $editor): void
     {
         $this->authorize('manageDocuments', $this->organisation);
         $document = $this->document();
         $reading = $this->latestReading($document);
 
-        if ($reading === null || in_array($document->status, Document::PENDING_STATUSES, true)) {
+        try {
+            if ($reading === null || $reading->id !== $this->shownReadingId) {
+                throw new StaleDocumentException;
+            }
+
+            $editor->restoreReading($document, $reading->data, $this->revision, auth()->user());
+        } catch (StaleDocumentException) {
+            $this->load();
+            $this->notice = __('This document changed while you were looking at it, so nothing was replaced. Check it and try again.');
+
             return;
         }
 
-        $fields->applyReading($document, $reading->data, overwriteEdits: true);
-        $document->update(['status' => Document::STATUS_NEEDS_REVIEW, 'failure_message' => null]);
-        DocumentEvent::create([
-            'organisation_id' => $document->organisation_id,
-            'document_id' => $document->id,
-            'user_id' => auth()->id(),
-            'event' => DocumentEvent::READING_RESTORED,
-        ]);
         $this->load();
     }
 
@@ -171,12 +182,16 @@ class DocumentReview extends Component
 
         $reading = $this->latestReading($document);
         $pending = in_array($document->status, Document::PENDING_STATUSES, true);
+        $warnings = $pending ? [] : $this->warnings($document, $fields, $checks, $duplicates);
+
+        $this->shownWarnings = $pending ? [] : $this->signature($document, $warnings, $fields, $duplicates);
+        $this->shownReadingId = $reading?->id;
 
         return view('livewire.org.document-review', [
             'document' => $document,
             'reading' => $reading,
             'pending' => $pending,
-            'warnings' => $pending ? [] : $this->warnings($document, $fields, $checks, $duplicates),
+            'warnings' => $warnings,
             'duplicates' => $pending ? collect() : $duplicates->find($document, $fields->attributes($fields->cleanForm($this->form))),
             'history' => $document->events()->withoutGlobalScopes()->where('organisation_id', $this->organisation->id)->latest('id')->limit(20)->get(),
             'canRead' => DocumentExtractor::isConfigured(),
@@ -256,6 +271,8 @@ class DocumentReview extends Component
             'documents_in_file' => $reading?->data['documents_in_file'] ?? 1,
         ]);
 
+        $warnings = [...$warnings, ...$this->readingGaps($reading, $form, $lines)];
+
         foreach ($duplicates->find($document, $fields->attributes($form)) as $match) {
             $warnings[] = $match['reason'] === DuplicateFinder::SAME_NUMBER
                 ? __('Possible duplicate: same supplier and number as :file.', ['file' => $match['document']->original_filename])
@@ -263,6 +280,64 @@ class DocumentReview extends Component
         }
 
         return $warnings;
+    }
+
+    /**
+     * Things the reading held that the form cannot: these would otherwise vanish without a trace.
+     *
+     * @param  array<string, string>  $form
+     * @param  list<array<string, string>>  $lines
+     * @return list<string>
+     */
+    private function readingGaps(?DocumentExtraction $reading, array $form, array $lines): array
+    {
+        $gaps = [];
+        $unreadable = fn (mixed $value): bool => is_scalar($value) && trim((string) $value) !== '' && NumberChecks::decimal($value) === null;
+
+        foreach (DocumentFields::AMOUNTS as $key) {
+            $value = $reading?->data[$key] ?? '';
+
+            if ($form[$key] === '' && $unreadable($value)) {
+                $gaps[] = __(':field could not be read from the document (it shows “:value”).', ['field' => $key, 'value' => mb_substr((string) $value, 0, 40)]);
+            }
+        }
+
+        $due = $reading?->data['due_date'] ?? '';
+        if ($form['due_date'] === '' && is_string($due) && $due !== '' && NumberChecks::date($due) === null) {
+            $gaps[] = __('The due date could not be read from the document.');
+        }
+
+        $read = array_values($reading?->data['lines'] ?? []);
+
+        foreach (array_slice($read, 0, DocumentFields::MAX_LINES) as $index => $line) {
+            foreach (array_keys(DocumentFields::LINE_AMOUNTS) as $key) {
+                if (($lines[$index][$key] ?? null) === '' && $unreadable($line[$key] ?? '')) {
+                    $gaps[] = __('Some line amounts could not be read from the document.');
+                    break 2;
+                }
+            }
+        }
+
+        if (count($read) > DocumentFields::MAX_LINES) {
+            $gaps[] = __('The document has :count lines but only the first :max are kept. Check the rest against the original.', [
+                'count' => count($read), 'max' => DocumentFields::MAX_LINES,
+            ]);
+        }
+
+        return $gaps;
+    }
+
+    /**
+     * Identifies what was shown. Includes duplicate IDs, as two files can share a name.
+     *
+     * @param  list<string>  $warnings
+     * @return list<string>
+     */
+    private function signature(Document $document, array $warnings, DocumentFields $fields, DuplicateFinder $duplicates): array
+    {
+        $matches = $duplicates->find($document, $fields->attributes($fields->cleanForm($this->form)));
+
+        return [...$warnings, ...$matches->map(fn (array $match) => 'duplicate:'.$match['document']->id)->all()];
     }
 
     private function load(): void

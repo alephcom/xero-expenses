@@ -13,6 +13,7 @@ use App\Services\Documents\Extraction\NumberChecks;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Throwable;
 
@@ -84,9 +85,12 @@ class ExtractDocumentJob implements ShouldQueue
             return;
         }
 
-        $this->record($document, $result, $checks->run($result->data), null);
-        $fields->applyReading($document, $result->data);
-        $document->update(['status' => Document::STATUS_NEEDS_REVIEW, 'failure_message' => null]);
+        // All or nothing, so a reading is never recorded without reaching the fields people see.
+        DB::transaction(function () use ($document, $result, $checks, $fields): void {
+            $this->record($document, $result, $checks->run($result->data), null);
+            $fields->applyReading($document, $result->data);
+            $document->update(['status' => Document::STATUS_NEEDS_REVIEW, 'failure_message' => null]);
+        });
     }
 
     public function failed(?Throwable $exception): void

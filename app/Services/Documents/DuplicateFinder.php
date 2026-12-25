@@ -3,6 +3,7 @@
 namespace App\Services\Documents;
 
 use App\Models\Document;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 
 /** Other documents in the organisation that look like the same purchase. */
@@ -20,35 +21,36 @@ class DuplicateFinder
     {
         $supplier = $attributes['supplier_key'] ?? null;
 
-        if ($supplier === null) {
-            return collect();
-        }
-
         $number = $attributes['invoice_key'] ?? null;
         $date = $attributes['document_date'] ?? null;
         $total = $attributes['total'] ?? null;
+        $byDateAndTotal = $date !== null && $total !== null;
+
+        if ($supplier === null || ($number === null && ! $byDateAndTotal)) {
+            return collect();
+        }
 
         return Document::withoutGlobalScopes()
             ->where('organisation_id', $document->organisation_id)
             ->where('supplier_key', $supplier)
             ->whereKeyNot($document->id)
-            ->latest('id')
-            ->limit(200)
-            ->get()
-            ->map(function (Document $other) use ($number, $date, $total): ?array {
-                if ($number !== null && $other->invoice_key === $number) {
-                    return ['document' => $other, 'reason' => self::SAME_NUMBER];
+            // Match in the query, so a long supplier history cannot push a match past the limit.
+            ->where(function (Builder $query) use ($number, $date, $total, $byDateAndTotal): void {
+                if ($number !== null) {
+                    $query->orWhere('invoice_key', $number);
                 }
-
-                if ($date !== null && $total !== null && $other->total !== null
-                    && $other->document_date?->format('Y-m-d') === $date
-                    && abs((float) $other->total - (float) $total) < 0.005) {
-                    return ['document' => $other, 'reason' => self::SAME_DATE_AND_TOTAL];
+                if ($byDateAndTotal) {
+                    $query->orWhere(fn (Builder $same) => $same
+                        ->whereDate('document_date', $date)
+                        ->whereBetween('total', [(float) $total - 0.004, (float) $total + 0.004]));
                 }
-
-                return null;
             })
-            ->filter()
-            ->values();
+            ->latest('id')
+            ->limit(50)
+            ->get()
+            ->map(fn (Document $other): array => [
+                'document' => $other,
+                'reason' => $number !== null && $other->invoice_key === $number ? self::SAME_NUMBER : self::SAME_DATE_AND_TOTAL,
+            ]);
     }
 }

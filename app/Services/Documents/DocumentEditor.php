@@ -73,8 +73,34 @@ class DocumentEditor
         $document->refresh();
     }
 
-    /** @param  array<string, mixed>  $meta */
-    private function record(Document $document, string $event, User $user, array $meta): void
+    /**
+     * Replace a person's edits with a reading they asked for, all or nothing.
+     *
+     * @param  array<string, mixed>  $data
+     * @param  int  $revision  The revision the page was showing
+     *
+     * @throws StaleDocumentException
+     */
+    public function restoreReading(Document $document, array $data, int $revision, User $user): void
+    {
+        DB::transaction(function () use ($document, $data, $revision, $user): void {
+            // Holding the row also stops a new read being queued until this is done.
+            $fresh = Document::withoutGlobalScopes()->lockForUpdate()->findOrFail($document->id);
+
+            if ($fresh->revision !== $revision || in_array($fresh->status, Document::PENDING_STATUSES, true)) {
+                throw new StaleDocumentException;
+            }
+
+            $this->fields->applyReading($fresh, $data, overwriteEdits: true);
+            $fresh->update(['status' => Document::STATUS_NEEDS_REVIEW, 'failure_message' => null]);
+            $this->record($fresh, DocumentEvent::READING_RESTORED, $user);
+        });
+
+        $document->refresh();
+    }
+
+    /** @param  array<string, mixed>|null  $meta */
+    private function record(Document $document, string $event, User $user, ?array $meta = null): void
     {
         DocumentEvent::create([
             'organisation_id' => $document->organisation_id,

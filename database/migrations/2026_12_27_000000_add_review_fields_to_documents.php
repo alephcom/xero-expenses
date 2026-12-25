@@ -5,6 +5,7 @@ use App\Models\DocumentExtraction;
 use App\Services\Documents\DocumentFields;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
@@ -66,6 +67,9 @@ return new class extends Migration
 
     public function down(): void
     {
+        // The reviewed values are about to be dropped, so nothing may stay marked as reviewed.
+        DB::table('documents')->where('status', 'ready')->update(['status' => 'needs_review']);
+
         Schema::dropIfExists('document_lines');
 
         Schema::table('documents', function (Blueprint $table) {
