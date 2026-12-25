@@ -47,6 +47,15 @@
                                                     {{ __('Ask an organisation admin to reconnect.') }}
                                                 @endcan
                                             </p>
+                                        @elseif ($organisation->xeroConnection?->lacksAttachmentScope())
+                                            <p class="text-xs text-amber-700 mt-1">
+                                                {{ __('Xero needs a new permission before receipts can be attached.') }}
+                                                @can('manageXeroConnection', $organisation)
+                                                    <a href="{{ route('xero.redirect') }}" class="underline font-medium">{{ __('Reconnect Xero') }}</a>
+                                                @else
+                                                    {{ __('Ask an organisation admin to reconnect.') }}
+                                                @endcan
+                                            </p>
                                         @endif
                                         @if ($organisation->last_synced_at)
                                             <p class="text-xs text-gray-500 mt-1">{{ __('Last synced') }}: {{ $organisation->last_synced_at->timezone(config('app.timezone'))->toDayDateTimeString() }}</p>

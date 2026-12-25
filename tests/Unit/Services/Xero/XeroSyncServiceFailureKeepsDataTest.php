@@ -84,6 +84,7 @@ class XeroSyncServiceFailureKeepsDataTest extends TestCase
             $base.'Accounts*' => Http::response(['Accounts' => [
                 ['AccountID' => $this->accountId, 'Code' => '400', 'Name' => 'Expenses', 'Type' => 'EXPENSE'],
             ]]),
+            $base.'TaxRates*' => $empty('TaxRates'),
             $base.'Contacts*' => $empty('Contacts'),
             $base.'BankTransactions*' => $empty('BankTransactions'),
             $base.'Invoices*' => $empty('Invoices'),
