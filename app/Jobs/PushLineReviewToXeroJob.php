@@ -25,6 +25,8 @@ class PushLineReviewToXeroJob implements ShouldQueue
     /** Bounds re-dispatches after a reconnect race so a persistently failing refresh cannot loop. */
     private const MAX_REAUTH_RETRIES = 3;
 
+    public const GAVE_UP_MESSAGE = 'This change could not be sent to Xero in time. Save it again to retry.';
+
     /**
      * A real property default (not a promoted constructor parameter) so jobs queued before this property
      * existed, which unserialize without running the constructor, still read 0.
@@ -82,12 +84,7 @@ class PushLineReviewToXeroJob implements ShouldQueue
             return;
         }
 
-        $review = LineReview::withoutGlobalScopes()
-            ->where('organisation_id', $this->organisationId)
-            ->where('source_kind', $this->sourceKind)
-            ->where('parent_transaction_id', $this->parentTransactionId)
-            ->where('line_item_id', $this->lineItemId)
-            ->first();
+        $review = $this->review();
 
         if ($review === null) {
             return;
@@ -99,22 +96,7 @@ class PushLineReviewToXeroJob implements ShouldQueue
         } catch (XeroReauthorizationRequiredException $e) {
             // An admin may have reconnected while this push was in flight with the old token. The
             // reconnect retry already ran, so try again with the restored tokens instead of recording a stale error.
-            $restored = XeroConnection::withoutGlobalScopes()
-                ->where('organisation_id', $this->organisationId)
-                ->whereNull('reauthorization_required_at')
-                ->exists();
-            if ($restored && $this->reauthRetries < self::MAX_REAUTH_RETRIES) {
-                // A fresh job rather than release(): retryUntil is fixed at dispatch, and this job may have
-                // spent most of its window waiting on the organisation lock.
-                self::dispatch(
-                    $this->organisationId,
-                    $this->sourceKind,
-                    $this->parentTransactionId,
-                    $this->lineItemId,
-                    $this->reauthRetries + 1,
-                    $this->only,
-                )->delay(10);
-
+            if ($this->retryIfReconnected()) {
                 return;
             }
 
@@ -123,6 +105,9 @@ class PushLineReviewToXeroJob implements ShouldQueue
                 'organisation_id' => $this->organisationId,
             ]);
             $this->recordError($review, $e->getMessage());
+
+            // A reconnect between the check above and the error being recorded didn't find it to retry.
+            $this->retryIfReconnected();
         } catch (\Throwable $e) {
             Log::warning('Xero line review write-back failed', [
                 'organisation_id' => $this->organisationId,
@@ -136,6 +121,52 @@ class PushLineReviewToXeroJob implements ShouldQueue
             }
             $this->recordError($review, Str::limit($e->getMessage(), 2000));
         }
+    }
+
+    /**
+     * The queue gave up on this job, for example because it waited too long. Show that on the line, as
+     * nothing else will send the change.
+     */
+    public function failed(?\Throwable $e): void
+    {
+        $review = $this->review();
+        if ($review !== null) {
+            $this->recordError($review, self::GAVE_UP_MESSAGE);
+        }
+    }
+
+    private function review(): ?LineReview
+    {
+        return LineReview::withoutGlobalScopes()
+            ->where('organisation_id', $this->organisationId)
+            ->where('source_kind', $this->sourceKind)
+            ->where('parent_transaction_id', $this->parentTransactionId)
+            ->where('line_item_id', $this->lineItemId)
+            ->first();
+    }
+
+    private function retryIfReconnected(): bool
+    {
+        $restored = XeroConnection::withoutGlobalScopes()
+            ->where('organisation_id', $this->organisationId)
+            ->whereNull('reauthorization_required_at')
+            ->exists();
+        if (! $restored || $this->reauthRetries >= self::MAX_REAUTH_RETRIES) {
+            return false;
+        }
+
+        // A fresh job rather than release(): retryUntil is fixed at dispatch, and this job may have
+        // spent most of its window waiting on the organisation lock.
+        self::dispatch(
+            $this->organisationId,
+            $this->sourceKind,
+            $this->parentTransactionId,
+            $this->lineItemId,
+            $this->reauthRetries + 1,
+            $this->only,
+        )->delay(10);
+
+        return true;
     }
 
     /** Sending one part says nothing about an earlier failure of the other, so that error stays. */
