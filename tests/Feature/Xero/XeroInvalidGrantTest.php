@@ -159,7 +159,7 @@ class XeroInvalidGrantTest extends TestCase
 
         $review->refresh();
         $this->assertSame(PushLineReviewToXeroJob::GAVE_UP_MESSAGE, $review->xero_push_error);
-        $this->assertSame(LineReviewPush::Invoicing, $review->xero_push_error_part);
+        $this->assertNull($review->xero_note_push_error);
         $this->assertNotNull($review->invoicing_push_pending_at);
     }
 

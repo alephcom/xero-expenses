@@ -126,14 +126,7 @@ class XeroLineReviewWritebackService
             return;
         }
 
-        $description = ExpenseLine::withoutGlobalScopes()
-            ->where('organisation_id', $organisation->id)
-            ->where('source_kind', $review->source_kind)
-            ->where('parent_transaction_id', $review->parent_transaction_id)
-            ->where('line_item_id', $review->line_item_id)
-            ->value('description');
-
-        $composed = $this->composeHistoryDetails((string) $review->line_item_id, $description, (string) $notes);
+        $composed = $this->composeNote($review);
 
         if ($review->xero_last_pushed_notes === $composed) {
             return;
@@ -152,6 +145,23 @@ class XeroLineReviewWritebackService
         ]);
 
         $review->forceFill(['xero_last_pushed_notes' => $composed])->saveQuietly();
+    }
+
+    public function hasUnsentNote(LineReview $review): bool
+    {
+        return trim((string) $review->notes) !== '' && $review->xero_last_pushed_notes !== $this->composeNote($review);
+    }
+
+    private function composeNote(LineReview $review): string
+    {
+        $description = ExpenseLine::withoutGlobalScopes()
+            ->where('organisation_id', $review->organisation_id)
+            ->where('source_kind', $review->source_kind)
+            ->where('parent_transaction_id', $review->parent_transaction_id)
+            ->where('line_item_id', $review->line_item_id)
+            ->value('description');
+
+        return $this->composeHistoryDetails((string) $review->line_item_id, $description, (string) $review->notes);
     }
 
     private function composeHistoryDetails(string $lineItemId, ?string $expenseDescription, string $notes): string

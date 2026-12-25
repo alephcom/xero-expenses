@@ -107,6 +107,7 @@ class ExpenseLineReviewListQuery
             'lr.selected_contact_id',
             'lr.notes',
             'lr.xero_push_error',
+            'lr.xero_note_push_error',
             'xc_sel.name as selected_contact_name',
         ]);
     }

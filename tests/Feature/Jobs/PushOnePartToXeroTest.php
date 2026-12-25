@@ -73,26 +73,45 @@ class PushOnePartToXeroTest extends TestCase
         $this->assertNull($this->review->xero_push_error);
     }
 
-    public function test_failures_of_both_parts_need_a_full_push(): void
+    public function test_each_part_clears_only_its_own_error(): void
     {
         $this->push(LineReviewPush::Invoicing, 'Link refused');
         $this->push(LineReviewPush::Note, 'Note refused');
-        $this->assertNull($this->review->xero_push_error_part);
+        $this->assertSame(['Link refused', 'Note refused'], [$this->review->xero_push_error, $this->review->xero_note_push_error]);
 
         $this->push(LineReviewPush::Note);
-        $this->assertSame('Note refused', $this->review->xero_push_error);
+        $this->assertSame(['Link refused', null], [$this->review->xero_push_error, $this->review->xero_note_push_error]);
 
-        $this->push(null);
+        $this->push(LineReviewPush::Invoicing);
         $this->assertNull($this->review->xero_push_error);
+
+        $this->push(null, 'Both refused');
+        $this->assertSame(['Both refused', 'Both refused'], [$this->review->xero_push_error, $this->review->xero_note_push_error]);
+        $this->push(null);
+        $this->assertSame([null, null], [$this->review->xero_push_error, $this->review->xero_note_push_error]);
     }
 
-    public function test_a_later_failure_does_not_hide_that_xero_needs_reconnecting(): void
+    public function test_a_push_the_queue_gave_up_on_only_reports_what_was_never_sent(): void
     {
-        $this->push(LineReviewPush::Invoicing, XeroReauthorizationRequiredException::MESSAGE);
-        $this->push(LineReviewPush::Note, 'Note refused');
+        $job = fn (?LineReviewPush $only) => new PushLineReviewToXeroJob(
+            $this->organisation->id, 'spend', $this->review->parent_transaction_id, $this->review->line_item_id, only: $only,
+        );
+        $gaveUp = PushLineReviewToXeroJob::GAVE_UP_MESSAGE;
 
-        $this->assertSame(XeroReauthorizationRequiredException::MESSAGE, $this->review->xero_push_error);
-        $this->assertNull($this->review->xero_push_error_part);
+        // The invoicing details were sent by a later push; the note never was.
+        $job(null)->failed(null);
+        $this->review->refresh();
+        $this->assertSame([null, $gaveUp], [$this->review->xero_push_error, $this->review->xero_note_push_error]);
+
+        // Now a later push has sent the note, and the invoicing details are still waiting.
+        $client = Mockery::mock(XeroApiClient::class);
+        $client->shouldReceive('put')->once();
+        (new XeroLineReviewWritebackService($client, Mockery::mock(XeroSyncService::class)))
+            ->push($this->organisation, $this->review, LineReviewPush::Note);
+        $this->review->update(['xero_note_push_error' => null, 'invoicing_push_pending_at' => now()]);
+        $job(null)->failed(null);
+        $this->review->refresh();
+        $this->assertSame([$gaveUp, null], [$this->review->xero_push_error, $this->review->xero_note_push_error]);
     }
 
     public function test_an_invoicing_push_leaves_other_lines_unsent_changes_alone(): void

@@ -2,6 +2,7 @@
 
 namespace App\Mcp\Support;
 
+use App\Models\LineReview;
 use App\Models\Organisation;
 use App\Services\Xero\XeroWebTransactionUrl;
 use App\Support\ExpenseLineKey;
@@ -37,7 +38,7 @@ class ExpenseLinePresenter
             'linked_customer_in_xero' => $row->linked_contact_name,
             'invoiced_in_xero' => $row->billable_link_target_transaction_id !== null,
             'notes' => $row->notes,
-            'xero_push_error' => $row->xero_push_error,
+            'xero_push_error' => LineReview::describePushErrors($row->xero_push_error, $row->xero_note_push_error),
             'xero_url' => $this->urls->forLine($organisation->xero_short_code, (string) $row->source_kind, (string) $row->parent_transaction_id),
         ];
     }

@@ -125,14 +125,21 @@ class PushLineReviewToXeroJob implements ShouldQueue
 
     /**
      * The queue gave up on this job, for example because it waited too long. Show that on the line, as
-     * nothing else will send the change.
+     * nothing else will send the change, unless a later push already has.
      */
     public function failed(?\Throwable $e): void
     {
         $review = $this->review();
-        if ($review !== null) {
-            $this->recordError($review, self::GAVE_UP_MESSAGE);
+        if ($review === null) {
+            return;
         }
+
+        $writeback = app(XeroLineReviewWritebackService::class);
+        $unsent = array_filter(LineReviewPush::parts($this->only), fn (LineReviewPush $part): bool => match ($part) {
+            LineReviewPush::Invoicing => $review->invoicing_push_pending_at !== null,
+            LineReviewPush::Note => $writeback->hasUnsentNote($review),
+        });
+        $this->setErrors($review, array_values($unsent), self::GAVE_UP_MESSAGE);
     }
 
     private function review(): ?LineReview
@@ -169,25 +176,27 @@ class PushLineReviewToXeroJob implements ShouldQueue
         return true;
     }
 
-    /** Sending one part says nothing about an earlier failure of the other, so that error stays. */
     private function clearError(LineReview $review): void
     {
-        $review->refresh();
-        if ($this->only === null || $review->xero_push_error_part === $this->only) {
-            $review->forceFill(['xero_push_error' => null, 'xero_push_error_part' => null])->saveQuietly();
-        }
+        $this->setErrors($review, LineReviewPush::parts($this->only), null);
     }
 
     private function recordError(LineReview $review, string $message): void
     {
+        $this->setErrors($review, LineReviewPush::parts($this->only), $message);
+    }
+
+    /**
+     * Sending one part says nothing about the other, so its error stays.
+     *
+     * @param  list<LineReviewPush>  $parts
+     */
+    private function setErrors(LineReview $review, array $parts, ?string $message): void
+    {
         $review->refresh();
-        $otherPartFailed = $review->xero_push_error !== null && $review->xero_push_error_part !== $this->only;
-        $review->forceFill([
-            // Reconnecting retries by this message, so another error mustn't hide it.
-            'xero_push_error' => $otherPartFailed && $review->xero_push_error === XeroReauthorizationRequiredException::MESSAGE
-                ? $review->xero_push_error
-                : $message,
-            'xero_push_error_part' => $otherPartFailed ? null : $this->only,
-        ])->saveQuietly();
+        foreach ($parts as $part) {
+            $review->forceFill([$part->errorColumn() => $message]);
+        }
+        $review->saveQuietly();
     }
 }

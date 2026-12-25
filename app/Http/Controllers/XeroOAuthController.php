@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\LineReviewPush;
 use App\Enums\OrganisationMembershipSource;
 use App\Enums\OrganisationRole;
 use App\Exceptions\XeroReauthorizationRequiredException;
@@ -156,7 +157,7 @@ class XeroOAuthController extends Controller
             // Pushes share one per-organisation lock and each holds it for a few seconds, so stagger them
             // rather than queueing them all behind each other.
             ->each(fn (LineReview $r, int $i) => PushLineReviewToXeroJob::dispatch(
-                $org->id, $r->source_kind, $r->parent_transaction_id, $r->line_item_id, 0, $r->xero_push_error_part,
+                $org->id, $r->source_kind, $r->parent_transaction_id, $r->line_item_id, 0, $this->reauthFailedPart($r),
             )->delay($i * self::RETRY_STAGGER_SECONDS));
     }
 
@@ -180,7 +181,22 @@ class XeroOAuthController extends Controller
     {
         return LineReview::withoutGlobalScopes()
             ->where('organisation_id', $org->id)
-            ->where('xero_push_error', XeroReauthorizationRequiredException::MESSAGE);
+            ->where(function (Builder $q): void {
+                foreach (LineReviewPush::cases() as $part) {
+                    $q->orWhere($part->errorColumn(), XeroReauthorizationRequiredException::MESSAGE);
+                }
+            });
+    }
+
+    /** The only part to retry, or null for all of them. */
+    private function reauthFailedPart(LineReview $review): ?LineReviewPush
+    {
+        $failed = array_values(array_filter(
+            LineReviewPush::cases(),
+            fn (LineReviewPush $part): bool => $review->{$part->errorColumn()} === XeroReauthorizationRequiredException::MESSAGE,
+        ));
+
+        return count($failed) === 1 ? $failed[0] : null;
     }
 
     private function uniqueSlug(string $base): string

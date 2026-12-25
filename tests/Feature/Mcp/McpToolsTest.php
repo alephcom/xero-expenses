@@ -212,7 +212,7 @@ class McpToolsTest extends TestCase
         [$kind, $parent, $item] = explode('|', $lineId);
         LineReview::create([
             'organisation_id' => $organisation->id, 'source_kind' => $kind, 'parent_transaction_id' => $parent,
-            'line_item_id' => $item, 'xero_push_error' => 'Boom',
+            'line_item_id' => $item, 'xero_note_push_error' => 'Boom',
         ]);
 
         $status = $this->structured(GetSyncStatus::class, ['organisation' => $organisation->public_id]);

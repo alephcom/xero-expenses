@@ -38,7 +38,8 @@ class GetSyncStatus extends OrganisationTool
     protected function run(Request $request, Organisation $organisation, User $user): Response|ResponseFactory
     {
         $runs = SyncRun::query()->where('organisation_id', $organisation->id)->latest('id')->limit(5)->get();
-        $failed = LineReview::query()->where('organisation_id', $organisation->id)->whereNotNull('xero_push_error');
+        $failed = LineReview::query()->where('organisation_id', $organisation->id)
+            ->where(fn ($q) => $q->whereNotNull('xero_push_error')->orWhereNotNull('xero_note_push_error'));
         $connection = $organisation->xeroConnection;
 
         return Response::structured([
@@ -57,7 +58,7 @@ class GetSyncStatus extends OrganisationTool
             'failed_changes' => $failed->latest('updated_at')->limit(self::FAILED_CHANGES_LIMIT)->get()
                 ->map(fn (LineReview $review): array => [
                     'line_id' => ExpenseLineKey::fromRow($review)->toString(),
-                    'error' => $review->xero_push_error,
+                    'error' => LineReview::describePushErrors($review->xero_push_error, $review->xero_note_push_error),
                 ])->all(),
         ]);
     }

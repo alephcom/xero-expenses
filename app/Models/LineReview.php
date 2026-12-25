@@ -2,7 +2,6 @@
 
 namespace App\Models;
 
-use App\Enums\LineReviewPush;
 use App\Models\Concerns\BelongsToOrganisation;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -29,7 +28,7 @@ class LineReview extends Model
         'notes',
         'xero_last_pushed_notes',
         'xero_push_error',
-        'xero_push_error_part',
+        'xero_note_push_error',
         'user_id',
         'reviewed_at',
     ];
@@ -41,7 +40,6 @@ class LineReview extends Model
             'needs_invoicing' => 'boolean',
             'reviewed_at' => 'datetime',
             'invoicing_push_pending_at' => 'datetime',
-            'xero_push_error_part' => LineReviewPush::class,
         ];
     }
 
@@ -66,6 +64,12 @@ class LineReview extends Model
 
             return true;
         });
+    }
+
+    /** What to show for the errors of both parts, which are often the same. */
+    public static function describePushErrors(?string $invoicing, ?string $note): ?string
+    {
+        return implode("\n", array_unique(array_filter([$invoicing, $note]))) ?: null;
     }
 
     public function organisation(): BelongsTo

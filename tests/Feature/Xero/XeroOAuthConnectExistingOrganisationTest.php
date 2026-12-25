@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Xero;
 
+use App\Enums\LineReviewPush;
 use App\Enums\OrganisationRole;
 use App\Exceptions\XeroReauthorizationRequiredException;
 use App\Jobs\PushLineReviewToXeroJob;
@@ -135,6 +136,24 @@ class XeroOAuthConnectExistingOrganisationTest extends TestCase
             PushLineReviewToXeroJob::class,
             fn ($j) => $j->delay === 6,
         );
+    }
+
+    public function test_reconnecting_retries_only_the_parts_that_needed_it(): void
+    {
+        Queue::fake();
+        $reauth = XeroReauthorizationRequiredException::MESSAGE;
+        foreach ([[$reauth, 'Note refused'], ['Link refused', $reauth], [$reauth, $reauth], ['Link refused', 'Note refused']] as $i => [$invoicing, $note]) {
+            LineReview::withoutGlobalScopes()->forceCreate([
+                'organisation_id' => $this->organisation->id, 'source_kind' => 'spend',
+                'parent_transaction_id' => 'p'.$i, 'line_item_id' => 'l',
+                'xero_push_error' => $invoicing, 'xero_note_push_error' => $note,
+            ]);
+        }
+
+        $this->connectAs($this->admin);
+
+        $retried = Queue::pushed(PushLineReviewToXeroJob::class)->mapWithKeys(fn ($j) => [$j->parentTransactionId => $j->only])->all();
+        $this->assertSame(['p0' => LineReviewPush::Invoicing, 'p1' => LineReviewPush::Note, 'p2' => null], $retried);
     }
 
     public function test_reconnecting_protects_unsent_changes_before_syncs_can_run_again(): void
