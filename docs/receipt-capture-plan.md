@@ -111,7 +111,7 @@ A missing Message-ID never counts as a match.
 
 - Each failure is stored on the row with a readable message and a **Retry** button.
 - An "Attention" filter lists failed, held and flagged items, with a count in the navigation.
-- A scheduled task finds rows stuck in `received`, `extracting` or `publishing` and marks them failed, as `SyncRun::failStaleRuns` does.
+- A scheduled task finds rows stuck in `received`, `extracting` or `publishing` and marks them failed, as `SyncRun::failStaleRuns` does. It covers inbound email rows too, so a stored but unprocessed email can be retried.
 - Nothing is auto-deleted. Deleting is an admin action and is logged.
 
 ### Screens (Livewire, same patterns as `ExpenseLineReview`)
@@ -220,7 +220,7 @@ The app parses MIME with `zbateson/mail-mime-parser`. Body PDFs need a library s
 | Item | Detail |
 |---|---|
 | PDF | 600 pages per request; no passwords or encryption. The app caps at 20 pages |
-| Images | JPEG, PNG, GIF, WebP; up to 8000x8000px |
+| Images | JPEG, PNG, GIF, WebP; up to 8000x8000px; 10 MB per image once base64-encoded, so the app compresses larger ones first |
 | HEIC | Not supported by Claude. Convert with `heif-convert` (Ubuntu package `libheif-examples`; some releases also need `libheif-plugin-libde265`) **(verify with a real iPhone photo)** |
 | Upload cap | 25 MB per file in the app |
 
@@ -320,7 +320,7 @@ Candidates must be in the same organisation and not deleted or voided.
 | Signal | Rule | Points |
 |---|---|---|
 | Amount | Exact total, same currency | 50 |
-| Amount | Within 0.05 | 35 |
+| Amount | Within 0.05, same currency | 35 |
 | Invoice number | Matches the bill's number or the reference (ignoring case and punctuation) | 30 |
 | Supplier | Same contact / similar name | 20 / 10 |
 | Date | Spend: 0–3 days after the document date / within -3 to +10 days | 15 / 8 |
