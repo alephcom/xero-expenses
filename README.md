@@ -85,7 +85,9 @@ Use `QUEUE_CONNECTION=database` (default in `.env.example`) so sync jobs can run
 
 ## AI assistants (MCP)
 
-Members can review expenses from an AI assistant such as Claude, through an MCP server at `/mcp`. It is off by default.
+Members can review expenses from Claude, through an MCP server at `/mcp`. It is off by default.
+
+> **Only use this with a Claude Team plan that is set not to train on your data.** Xero's [developer terms](https://developer.xero.com/xero-developer-platform-terms-conditions) do not allow API data to be used to train AI models. The app cannot check which plan someone connects with, so make sure every member who connects uses the Team plan.
 
 ### Set up
 
@@ -93,7 +95,7 @@ Members can review expenses from an AI assistant such as Claude, through an MCP 
 2. Create signing keys with `php artisan passport:keys`, or set `PASSPORT_PRIVATE_KEY` and `PASSPORT_PUBLIC_KEY`. Every web server needs the same keys, and they must survive deploys: replacing them disconnects every assistant.
 3. Set `MCP_ENABLED=true`. If you cache config or routes, rebuild those caches.
 4. On the dashboard, an organisation admin picks an access level under **AI assistants**. Each organisation starts at Off.
-5. In Claude, add a custom connector with the address `https://your-domain/mcp`, then sign in with Xero and approve. For Claude Code: `claude mcp add --transport http expenses https://your-domain/mcp`.
+5. In Claude, signed in to the Team plan, add a custom connector with the address `https://your-domain/mcp`, then sign in with Xero and approve. For Claude Code: `claude mcp add --transport http expenses https://your-domain/mcp`.
 
 Claude's web and desktop apps connect from Anthropic's servers, so the app must be reachable from the internet over HTTPS.
 
@@ -113,7 +115,7 @@ Claude's web and desktop apps connect from Anthropic's servers, so the app must 
 - Only assistants that return users to an address in `MCP_REDIRECT_DOMAINS` can connect. The default covers Claude and programs on the user's own computer.
 - The scheduler (`php artisan schedule:run`) removes expired tokens daily.
 
-Expense data that an assistant reads is sent to the company that runs it. Xero's [developer terms](https://developer.xero.com/xero-developer-platform-terms-conditions) ban using API data to train AI models, so make sure the assistant's plan does not train on conversations. Read the terms in full before you turn this on in production.
+Expense data that an assistant reads is sent to the company that runs it. Read Xero's terms in full before you turn this on in production.
 
 ## Production notes
 

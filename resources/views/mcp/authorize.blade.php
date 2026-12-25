@@ -21,6 +21,8 @@
         </p>
     @endif
 
+    <x-assistant-plan-notice class="mt-4" />
+
     <div class="mt-4 border-t border-gray-100 pt-4">
         <h2 class="text-sm font-medium text-gray-900">{{ __('What it can do in your organisations') }}</h2>
         @if ($organisations->isEmpty())

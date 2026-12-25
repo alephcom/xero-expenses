@@ -11,6 +11,9 @@ return [
     | of them are registered. Run "php artisan passport:keys" before enabling.
     | Organisations are separately opted in by their admins.
     |
+    | Only for use with a Claude Team plan that is set not to train on your
+    | data. Xero does not allow its data to be used to train AI models.
+    |
     */
 
     'enabled' => filter_var(env('MCP_ENABLED', false), FILTER_VALIDATE_BOOLEAN),

@@ -173,7 +173,8 @@ class McpOAuthTest extends TestCase
         $url = $this->authorizeUrl($this->register()->json('client_id'), Str::random(64));
 
         $response = $this->actingAs($user, 'web')->get($url)->assertOk()
-            ->assertSee('claude.ai')->assertSee('Acme')->assertSee('Read only');
+            ->assertSee('claude.ai')->assertSee('Acme')->assertSee('Read only')
+            ->assertSee('Only use this with a Claude Team plan that is set not to train on your data.');
 
         // form-action would block the redirect back to the assistant after approving.
         $this->assertStringNotContainsString('form-action', implode(' ', $response->headers->all('content-security-policy')));
@@ -188,9 +189,9 @@ class McpOAuthTest extends TestCase
         $this->forgetSignIn();
 
         Livewire::actingAs($user)->test(ConnectedAssistants::class)
-            ->assertSee('Claude')
+            ->assertSee('Last active')
             ->call('disconnect', $tokens['client_id'])
-            ->assertDontSee('Claude');
+            ->assertDontSee('Last active');
 
         $this->callTool($tokens['access_token'])->assertUnauthorized();
         $this->post('/oauth/token', [
@@ -203,7 +204,7 @@ class McpOAuthTest extends TestCase
         $tokens = $this->connect(User::factory()->create());
 
         Livewire::actingAs(User::factory()->create())->test(ConnectedAssistants::class)
-            ->assertDontSee('Claude')
+            ->assertDontSee('Last active')
             ->call('disconnect', $tokens['client_id']);
 
         $this->callTool($tokens['access_token'])->assertOk();
@@ -221,7 +222,9 @@ class McpOAuthTest extends TestCase
         $this->callTool($renewed['access_token'])->assertOk();
         $this->callTool($tokens['access_token'])->assertUnauthorized();
         $this->forgetSignIn();
-        Livewire::actingAs($user)->test(ConnectedAssistants::class)->assertSee('Claude');
+        Livewire::actingAs($user)->test(ConnectedAssistants::class)
+            ->assertSee('Disconnect')
+            ->assertSee('Only use this with a Claude Team plan that is set not to train on your data.');
     }
 
     public function test_xero_granted_access_is_rechecked_while_in_use(): void

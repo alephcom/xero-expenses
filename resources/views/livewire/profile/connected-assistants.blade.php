@@ -6,6 +6,8 @@
         </p>
     </header>
 
+    <x-assistant-plan-notice class="mt-4" />
+
     @if ($connections->isEmpty())
         <p class="mt-4 text-sm text-gray-500">{{ __('None connected. To add one, give your assistant this address:') }}</p>
         <p class="mt-2"><code class="select-all break-all rounded bg-gray-100 px-2 py-1 text-sm text-gray-800">{{ route('mcp') }}</code></p>

@@ -2,10 +2,12 @@
     <header class="space-y-1">
         <h3 class="text-lg font-medium text-gray-900">{{ __('AI assistants') }}</h3>
         <p class="text-sm text-gray-600">
-            {{ __('Choose what members can do from an AI assistant such as Claude. Expense data an assistant reads is sent to the company that runs it. Members connect with this address:') }}
+            {{ __('Choose what members can do from Claude. Expense data an assistant reads is sent to Anthropic, the company that runs it. Members connect with this address:') }}
         </p>
         <p><code class="select-all break-all rounded bg-gray-100 px-2 py-1 text-sm text-gray-800">{{ route('mcp') }}</code></p>
     </header>
+
+    <x-assistant-plan-notice class="mt-4" />
 
     @if ($successMessage)
         <div class="mt-4 rounded-md bg-green-50 p-3 text-sm text-green-800" role="status">

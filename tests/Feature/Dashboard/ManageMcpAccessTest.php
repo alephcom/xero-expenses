@@ -46,6 +46,7 @@ class ManageMcpAccessTest extends TestCase
 
         Livewire::actingAs($admin)->test(ManageMcpAccess::class)
             ->assertSee('Visible change')
+            ->assertSee('Only use this with a Claude Team plan that is set not to train on your data.')
             ->assertDontSee('Secret change')
             ->assertDontSee('Hidden')
             ->call('setAccess', $organisation->id, 'read');

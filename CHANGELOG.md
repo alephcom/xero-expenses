@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **AI assistant access (MCP):** With `MCP_ENABLED=true`, members can connect Claude or another assistant to `/mcp` and sign in with OAuth. Tools cover searching lines and contacts, sync status, marking lines reviewed, invoicing flags, notes and starting a sync, plus an interactive review table and two ready-made prompts. Organisation admins choose the access level on the dashboard (Off by default) and see recent assistant changes there. Invoicing and note changes need a preview and a confirmation. Users can disconnect assistants from their profile.
+- **AI assistant access (MCP):** With `MCP_ENABLED=true`, members can connect Claude or another assistant to `/mcp` and sign in with OAuth. Tools cover searching lines and contacts, sync status, marking lines reviewed, invoicing flags, notes and starting a sync, plus an interactive review table and two ready-made prompts. Organisation admins choose the access level on the dashboard (Off by default) and see recent assistant changes there. Invoicing and note changes need a preview and a confirmation. Users can disconnect assistants from their profile. Only for use with a Claude Team plan that is set not to train on your data.
 
 - **Approve account requests from the dashboard:** Global admins (`users.is_admin`, set with `php artisan users:admin {email}`, `--revoke` to remove) see pending requests in an Account requests card. Approve picks any organisation and a role, and sends the normal invitation email; Decline closes the request. Who handled each request and the decision are recorded.
 
