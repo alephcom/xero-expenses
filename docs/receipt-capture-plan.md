@@ -11,17 +11,23 @@ Docs were checked on 25 December 2026 (UTC). Items marked **(verify)** are not c
 | Incoming email | Cloudflare Email Routing, Email Worker, R2 and Queues (Workers Paid) |
 | Extraction | Claude API, reading the PDF or image directly. No AWS Textract |
 | Storage | Local disk through Laravel's filesystem |
-| Hosting | Existing Virtualmin server. Docker not needed |
+| Hosting | Existing Virtualmin server on Ubuntu with MySQL. Docker not needed |
+| Intake domain | `expensesforxero.com` |
+| Volume | About 50 documents a month, 1 organisation |
+| Xero API plan | Free tier |
 | Country | Canada (GST, HST, PST/RST, QST) |
 | Xero writes | Only after a person approves each one |
 
 Why not Textract: it adds a vendor, a cost per page and a second point of failure, and passing its text to Claude would carry its misreads forward. Revisit only if testing shows Claude misreading real receipts.
 
-### Assumed defaults (change if wrong)
+### Confirmed defaults
 
 - Unmatched documents wait and are re-checked after each sync. You choose when to create a draft bill.
 - Admins and reviewers can upload, edit and approve. Only admins manage inbound addresses, allowed senders and deletion.
 - Credit notes, statements and files holding several receipts are flagged for manual handling.
+- Email from unknown senders is held for review.
+- Start with Claude Opus 5.6 and test cheaper models.
+- No auto-forwarding of supplier emails for now.
 - No Hubdoc or AutoEntry history or supplier rules in version 1.
 - One document goes to one Xero transaction. A transaction can have several documents.
 
@@ -48,7 +54,7 @@ All tables have `organisation_id` (except where noted), use `BelongsToOrganisati
 | Table | Purpose and key columns |
 |---|---|
 | `documents` | `public_id` (ULID), `source` (upload, email), `inbound_email_id`, `original_filename`, `mime`, `size`, `sha256`, `storage_path`, `derived_path`, `status`, `failure_stage`, `failure_message`, `uploaded_by`. Unique (`organisation_id`, `sha256`) |
-| `documents` (reviewed fields) | `kind` (receipt, invoice, credit_note, statement, other), `supplier_name`, `xero_contact_id`, `supplier_tax_number`, `invoice_number`, `document_date`, `due_date`, `currency_code`, `subtotal`, `gst`, `hst`, `pst`, `qst`, `tip`, `rounding`, `total`, `amounts_include_tax`, `reviewed_by`, `reviewed_at` |
+| `documents` (reviewed fields) | `kind` (receipt, invoice, credit_note, statement, other), `supplier_name`, `xero_contact_id`, `supplier_tax_number`, `supplier_qst_number`, `invoice_number`, `document_date`, `due_date`, `currency_code`, `subtotal`, `gst`, `hst`, `pst`, `qst`, `tip`, `rounding`, `total`, `amounts_include_tax`, `reviewed_by`, `reviewed_at` |
 | `document_lines` | `description`, `quantity`, `unit_amount`, `line_amount`, `account_code`, `tax_type`, `tax_amount` |
 | `document_extractions` | One row per attempt: `model`, raw JSON, check results, token counts, estimated cost, error |
 | `document_events` | Audit log: who did what, when |
@@ -83,7 +89,8 @@ Files are stored as `documents/{organisation_id}/{public_id}/original.{ext}`, pl
 - Subtotal + GST + HST + PST + QST + tip + rounding = total (tolerance 0.02; cash rounding up to 0.05).
 - Each tax is plausible for a known rate. GST and HST do not both appear.
 - Date is not in the future or over a year old. Currency is present.
-- GST/HST number looks like `123456789 RT 0001`.
+- GST/HST number looks like `123456789 RT 0001`; a QST number like `1234567890 TQ 0001`.
+- Quebec and Manitoba labels are understood: TPS = GST, TVQ = QST, TVH = HST, RST = retail sales tax.
 - Missing GST/HST number is flagged on purchases of $100 or more (needed for input tax credits, **confirm the thresholds with your accountant**).
 
 Failed checks show as warnings. They must be fixed or explicitly accepted before publishing. A draft bill's lines must add up to its total.
@@ -122,7 +129,8 @@ A missing Message-ID never counts as a match.
 
 - One per organisation: `{26 random characters}@{intake domain}`, using a catch-all rule that routes to the Worker.
 - Admins can rotate it. The old address is disabled.
-- Use a subdomain (for example `in.example.ca`) so it does not touch your normal mail records. The domain's DNS must be on Cloudflare. **Domain not yet chosen.**
+- Domain: `expensesforxero.com`. Proposed intake host: `in.expensesforxero.com`, so any mail already on the main domain is untouched.
+- The domain's DNS must be on Cloudflare **(verify)**.
 
 ### Limits (checked)
 
@@ -164,9 +172,9 @@ Keep it small. It does **not** parse MIME.
 - Read only the **first** `Authentication-Results` header in the raw message and require `mx.cloudflare.net` as its identifier. Cloudflare's docs warn against using the joined header value.
 - Accept when either:
   - the From address is a member or on the allow list, and DMARC passes; or
-  - the envelope sender is on the list and SPF passes for its domain (covers auto-forwarding).
+  - the envelope sender is on the list and SPF passes for its domain (covers auto-forwarding, not used for now).
 - Otherwise **hold** it: stored and visible, but not sent to Claude. An admin can release or discard it.
-- Gmail's forwarding confirmation code will arrive as a held message, so held message text must be readable.
+- Held message text must be readable. If you later turn on Gmail forwarding, its confirmation code arrives as a held message.
 - Cap documents per organisation per day. Extras are held.
 - Unknown or disabled addresses are kept in a list for global admins.
 
@@ -202,7 +210,7 @@ The app parses MIME with `zbateson/mail-mime-parser`. Body PDFs need a library s
 
 - A `document` block (PDF) or `image` block (JPEG, PNG, GIF, WebP), base64, followed by a short instruction.
 - Structured output with `outputConfig.format` (JSON schema). Money is returned as strings; unknown values are `null`.
-- Schema: kind, supplier, supplier tax number, invoice number, dates, currency, subtotal, GST, HST, PST, QST, tip, total, tax-included flag, line items, number of documents in the file, and notes on anything unreadable.
+- Schema: kind, supplier, supplier tax numbers (GST/HST and QST), invoice number, dates, currency, subtotal, GST, HST, PST, QST, tip, total, tax-included flag, line items, number of documents in the file, and notes on anything unreadable.
 - Check the stop reason before parsing. `refusal`, `max_tokens` and `schema_enforcement_failed` are failures.
 - The SDK guidance for this model recommends the server-side refusal fallback (beta `server-side-fallback-2026-07-01`, `fallbacks: "default"`). Include it.
 - The SDK retries 429 and 5xx; the job then retries with backoff.
@@ -213,7 +221,7 @@ The app parses MIME with `zbateson/mail-mime-parser`. Body PDFs need a library s
 |---|---|
 | PDF | 600 pages per request; no passwords or encryption. The app caps at 20 pages |
 | Images | JPEG, PNG, GIF, WebP; up to 8000x8000px |
-| HEIC | Not supported by Claude. Convert on the server with `heif-convert` or Imagick with libheif **(verify on your server)** |
+| HEIC | Not supported by Claude. Convert with `heif-convert` (Ubuntu package `libheif-examples`; some releases also need `libheif-plugin-libde265`) **(verify with a real iPhone photo)** |
 | Upload cap | 25 MB per file in the app |
 
 ### Untrusted content
@@ -234,8 +242,9 @@ Assumes about 6,000 input and 2,000 output tokens for a 1–2 page document.
 | Claude Sonnet 5.6 | 2 / 10 | ~$0.032 | ~$32 |
 | Claude Haiku 5.5 | 0.10 / 0.50 (prompts up to 100k) | ~$0.002 | ~$2 |
 
+- At 50 documents a month, expect about $3.20 on Opus 5.6, $1.60 on Sonnet 5.6 or $0.10 on Haiku 5.5.
 - Phase 2 measures accuracy and real token use on 20–30 of your receipts.
-- If Haiku does well, add an option: try it first and re-run on Opus when checks fail.
+- The savings are small, so switch only if a cheaper model is just as accurate. No two-model fallback is planned.
 - Opus 5.6 requires 30-day data retention at Anthropic.
 
 ## 7. Xero
@@ -269,6 +278,8 @@ accounting.attachments accounting.contacts accounting.settings
 | Attach | `PUT {Invoices\|BankTransactions}/{id}/Attachments/{filename}`, raw body and content type |
 | Check attachments | `GET .../{id}/Attachments` |
 
+Your app is on the free tier (1,000 calls a day). At about 2 documents a day this feature uses few of them.
+
 Limits: 10 attachments per transaction; 10 MB each (the BankTransactions page says 25 MB, so use 10); 5 concurrent and 60 calls a minute; 1,000 or 5,000 a day by plan; 10 MB request size.
 
 Files over 10 MB: compress images; for large PDFs, flag and let the user attach manually.
@@ -288,6 +299,7 @@ Files over 10 MB: compress images; for large PDFs, flag and let the user attach 
 - `Url`: link back to the document in this app (also used to detect a bill already created).
 - Suggest the account from the supplier's past `expense_lines`, and the tax rate from the account. The user confirms.
 - Canadian taxes: a Xero line takes one tax rate, and combined rates have components (PST can be marked non-recoverable). If lines are taxed differently, the user splits them. The screen compares Xero's computed tax by rate with the document.
+- All of GST, HST, PST, RST and QST are in scope. PST and RST are generally not recoverable; QST generally is if you are QST-registered (**confirm with your accountant**). Set up the matching tax rates in Xero.
 
 ### No duplicate bills or attachments
 
@@ -342,14 +354,14 @@ A card purchase may not be in Xero until you reconcile the bank feed. Creating a
 - Secrets (`ANTHROPIC_API_KEY`, `INBOUND_EMAIL_SECRET`) stay in `.env` and Worker secrets.
 - Logs hold IDs, not document contents.
 
-### Server and backups
+### Server and backups (Ubuntu, MySQL)
 
 - PHP `upload_max_filesize` and `post_max_size`, and the web server body limit, at least 30 MB. Check that no web firewall blocks the webhook.
-- Two queue workers as services: `default` and `documents`. `queue:restart` on deploy.
+- Two queue workers as systemd services: `default` and `documents`. `queue:restart` on deploy.
 - Cron: `php artisan schedule:run` every minute.
-- Confirm the daily Virtualmin backup includes `storage/app/private`, the database and `.env` (without `APP_KEY` the Xero tokens cannot be decrypted).
-- If the database is SQLite, take a `.backup` copy before the file backup.
-- Keep a copy off the server and test one restore in phase 1.
+- Packages: `libheif-examples` for HEIC.
+- You've confirmed the daily backup and tested a restore. After phase 1, check that uploaded files under `storage/app/private` are included too.
+- The backup must hold the MySQL database and `.env` (without `APP_KEY` the Xero tokens cannot be decrypted), with a copy off the server.
 - Keep records at least six years from the end of the tax year (**confirm with your accountant**).
 
 ## 10. Phases
@@ -358,15 +370,15 @@ Each phase ships and is tested on its own. PHPUnit uses `Http::fake()`, a fake C
 
 | # | Phase | Done when |
 |---|---|---|
-| 0 | Server and accounts: workers, cron, PHP limits, HEIC tool, API key, check `XERO_SCOPES`, separate Xero test app | Checks pass on the server |
+| 0 | Server and accounts: workers, cron, PHP limits, HEIC tool, check `XERO_SCOPES`, separate Xero test app (API key and backup done) | Checks pass on the server |
 | 1 | Upload, store, list, view | Members see only their organisation's files; other users get 403; duplicate upload is caught; restore from backup works |
-| 2 | Extraction and number checks | 20–30 real receipts scored per field on three models; HEIC works; a receipt containing "ignore your instructions" text changes nothing; failures can be retried |
+| 2 | Extraction and number checks | 20–30 real receipts scored per field on three models, covering GST, HST, PST, RST and QST, some in French; HEIC works; a receipt containing "ignore your instructions" text changes nothing; failures can be retried |
 | 3 | Review screen and duplicate warnings | Original and fields side by side; edits saved and logged; checks update live |
 | 4 | Xero scopes, tax rates, transaction mirror | Demo company reconnects; totals match Xero; deleted transactions marked removed; existing review page unchanged |
 | 5 | Matching and attaching | Seeded Demo transactions match; attachment appears after approval only; repeating the job leaves one attachment |
 | 6 | Draft bills | Draft appears in Demo with correct tax and file; killing the job after create and retrying gives one bill |
 | 7 | Email endpoint and MIME parsing | `.eml` fixtures cover every row in the message table; bad signature and replay are rejected; unknown senders are held |
-| 8 | Worker, R2, Queues, domain | Real email arrives; with the app stopped, mail arrives after restart; a forced Worker error makes the sender retry; Gmail forwarding works |
+| 8 | Worker, R2, Queues, domain | A real email to the intake host arrives; with the app stopped, mail arrives after restart; a forced Worker error makes the sender retry; Gmail forwarding works |
 | 9 | Missing receipts list | Spend and bills with `has_attachments` false, by date range, excluding documents awaiting approval |
 
 After phase 6, run alongside Hubdoc or AutoEntry for a month before cancelling.
@@ -390,12 +402,10 @@ After phase 6, run alongside Hubdoc or AutoEntry for a month before cancelling.
 
 ## 12. Open items
 
-- Intake domain or subdomain.
-- Monthly document volume and number of organisations.
-- Will you auto-forward supplier emails from your mailbox?
-- Server operating system and database.
-- Your Xero API plan (daily limit).
-- Which organisations collect PST, RST or QST, to set test cases.
+- Is `expensesforxero.com` already on Cloudflare DNS, and does it receive mail today?
+- Check `XERO_SCOPES` in production.
+- Set up a Xero test app and a Demo Company set to Canada.
+- Collect 20–30 sample receipts.
 
 ## 13. Sources
 
