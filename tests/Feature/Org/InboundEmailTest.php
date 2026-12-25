@@ -15,9 +15,11 @@ use App\Models\User;
 use App\Services\Documents\Extraction\QueueExtraction;
 use App\Services\InboundEmail\HtmlText;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -474,5 +476,28 @@ class InboundEmailTest extends TestCase
 
         Queue::assertPushed(ProcessInboundEmailJob::class, 1);
         $this->assertSame([], Storage::disk(Document::DISK)->files('inbound'));
+    }
+
+    public function test_a_rolled_back_claim_does_not_overwrite_a_later_one(): void
+    {
+        $this->deliver($this->mime([['receipt.pdf', 'application/pdf', self::PDF]]));
+        $document = Document::withoutGlobalScopes()->sole();
+        config([
+            'services.anthropic.key' => 'test-key',
+            'queue.default' => 'database',
+            'queue.connections.database.table' => 'no_such_table',
+        ]);
+        // Another worker claims the document just after our transaction is undone.
+        Event::listen(TransactionRolledBack::class, fn () => DB::table('documents')
+            ->where('id', $document->id)
+            ->update(['status' => Document::STATUS_QUEUED]));
+
+        try {
+            app(QueueExtraction::class)($document);
+            $this->fail('Dispatch should have failed.');
+        } catch (QueryException) {
+        }
+
+        $this->assertSame(Document::STATUS_QUEUED, Document::withoutGlobalScopes()->sole()->status);
     }
 }
