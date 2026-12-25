@@ -15,7 +15,7 @@ A [Laravel](https://laravel.com/) app that connects to [Xero](https://www.xero.c
 
 ## Requirements
 
-- PHP 8.3+
+- PHP 8.3+ with the `intl` extension
 - [Composer](https://getcomposer.org/)
 - Node.js and npm (for frontend assets)
 - A [Xero developer app](https://developer.xero.com/) with **Sign in with Xero** enabled and a registered redirect URI
