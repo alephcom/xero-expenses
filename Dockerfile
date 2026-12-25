@@ -4,10 +4,10 @@ FROM php:8.3-apache AS base
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libheif-examples libheif-plugin-libde265 \
-        libjpeg62-turbo-dev libpng-dev libwebp-dev \
+        libicu-dev libjpeg62-turbo-dev libpng-dev libwebp-dev \
     && rm -rf /var/lib/apt/lists/* \
     && docker-php-ext-configure gd --with-jpeg --with-webp \
-    && docker-php-ext-install -j"$(nproc)" bcmath exif gd opcache pcntl pdo_mysql \
+    && docker-php-ext-install -j"$(nproc)" bcmath exif gd intl opcache pcntl pdo_mysql \
     && php -r 'exit(function_exists("imagecreatefromjpeg") && function_exists("imagecreatefromwebp") && function_exists("exif_read_data") ? 0 : 1);' \
     && a2enmod rewrite \
     && mv "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini"

@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Docker image includes PHP `intl`:** Without it, the Documents page failed with a 500 error once a file was uploaded, and so did pages showing expense totals in a currency. It is now a stated requirement, so a setup without it fails at install.
+
 - **Sync is safer with the new matching data:** A failure fetching tax rates or saving transaction totals no longer stops the expense review refreshing (the Documents page says so). `xero:sync` now takes the same lock as queued syncs, `xero:transactions` rejects unclear dates, and a reference of `0` is kept.
 
 - **Xero data for matching receipts:** Each sync now keeps every spend money transaction and bill (with totals) and the organisation's tax rates. `php artisan xero:transactions <organisation>` summarises them. The expense review page is unchanged.
