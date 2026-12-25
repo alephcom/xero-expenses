@@ -16,6 +16,10 @@ class DocumentEvent extends Model
 
     public const DUPLICATE_UPLOAD = 'duplicate_upload';
 
+    public const EMAILED = 'emailed';
+
+    public const DUPLICATE_EMAIL = 'duplicate_email';
+
     public const FILE_RESTORED = 'file_restored';
 
     public const EDITED = 'edited';
@@ -42,6 +46,8 @@ class DocumentEvent extends Model
         return match ($this->event) {
             self::UPLOADED => __('Uploaded'),
             self::DUPLICATE_UPLOAD => __('Same file uploaded again'),
+            self::EMAILED => __('Received by email'),
+            self::DUPLICATE_EMAIL => __('Same file received by email'),
             self::FILE_RESTORED => __('Missing file restored'),
             self::EDITED => __('Edited: :fields', ['fields' => implode(', ', array_map(fn ($k) => str_replace('_', ' ', $k), array_keys($this->meta['changes'] ?? [])))]),
             self::MARKED_READY => __('Marked as ready'),

@@ -1,0 +1,18 @@
+{
+    "$schema": "https://unpkg.com/wrangler/config-schema.json",
+    "name": "xero-expenses-inbound-email",
+    "main": "src/index.js",
+    "compatibility_date": "2026-12-01",
+    "vars": {
+        "INTAKE_DOMAIN": "in.expensesforxero.com",
+        // Change to the app's real address.
+        "APP_WEBHOOK_URL": "https://expensesforxero.com/webhooks/inbound-email"
+    },
+    "r2_buckets": [{ "binding": "MAIL", "bucket_name": "xero-expenses-mail" }],
+    "queues": {
+        "producers": [{ "binding": "QUEUE", "queue": "xero-expenses-mail" }],
+        "consumers": [{ "queue": "xero-expenses-mail", "max_batch_size": 1, "max_retries": 100 }]
+    },
+    "triggers": { "crons": ["17 * * * *"] },
+    "observability": { "enabled": true }
+}

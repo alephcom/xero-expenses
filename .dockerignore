@@ -17,4 +17,5 @@ storage/framework/sessions/**
 storage/framework/testing/**
 storage/framework/views/**
 tests
+cloudflare
 !storage/**/.gitignore

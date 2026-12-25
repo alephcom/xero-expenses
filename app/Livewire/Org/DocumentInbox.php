@@ -3,6 +3,8 @@
 namespace App\Livewire\Org;
 
 use App\Models\Document;
+use App\Models\InboundAddress;
+use App\Models\InboundEmail;
 use App\Models\Organisation;
 use App\Models\SyncRun;
 use App\Services\Documents\DocumentStore;
@@ -111,6 +113,15 @@ class DocumentInbox extends Component
                 ->with('uploader')
                 ->orderByDesc('id')
                 ->paginate(25),
+            'forwardTo' => config('services.inbound_email.domain')
+                ? InboundAddress::activeFor($this->organisation)?->address()
+                : null,
+            'emailAttention' => auth()->user()->can('manageInboundEmail', $this->organisation)
+                ? InboundEmail::withoutGlobalScopes()
+                    ->where('organisation_id', $this->organisation->id)
+                    ->whereIn('status', InboundEmail::ATTENTION_STATUSES)
+                    ->count()
+                : 0,
             'canRead' => DocumentExtractor::isConfigured(),
             'matchingDataStale' => (bool) (SyncRun::withoutGlobalScopes()
                 ->where('organisation_id', $this->organisation->id)
