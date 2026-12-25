@@ -141,7 +141,8 @@ class NumberChecks
 
         $qstNumber = preg_replace('/[\s-]+/', '', strtoupper((string) ($data['supplier_qst_number'] ?? '')));
 
-        if ($qstNumber !== '' && ! preg_match('/^\d{10}TQ\d{4}$/', $qstNumber)) {
+        // Suppliers list registrations for provinces they did not charge, so this only matters when QST was.
+        if (self::cents($data['qst'] ?? '') && $qstNumber !== '' && ! preg_match('/^\d{10}TQ\d{4}$/', $qstNumber)) {
             $warnings[] = __('The QST number is not in the expected form.');
         }
     }

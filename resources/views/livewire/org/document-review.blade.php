@@ -141,6 +141,10 @@
                     </form>
                 @endif
             </div>
+            @if (! $pending)
+                <livewire:org.document-matches :organisation="$organisation" :document-id="$document->public_id"
+                    :key="'matches-'.$document->revision.'-'.$document->status" />
+            @endif
             <div class="bg-white shadow-sm sm:rounded-lg p-4 sm:p-6 text-sm space-y-2">
                 <p><span class="text-gray-500">{{ __('Added') }}:</span> {{ $document->created_at->timezone(config('app.timezone'))->toDayDateTimeString() }}</p>
                 <p><span class="text-gray-500">{{ __('Added by') }}:</span> {{ $document->uploader?->name ?? '—' }}</p>
