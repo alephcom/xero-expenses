@@ -64,17 +64,14 @@ final class ParsedMessage
     {
         $texts = [$this->textOf($this->message)];
 
-        // A forwarded message with nothing attached may itself be the receipt (one level deep).
+        // A forwarded message may itself be the receipt (one level deep). Intake only reads the text
+        // when no attachment became a document, so it is always included.
         foreach ($this->message->getAllAttachmentParts() as $part) {
             if (mb_strtolower((string) $part->getContentType()) !== 'message/rfc822') {
                 continue;
             }
 
-            $inner = Message::from((string) $part->getBinaryContentStream()?->getContents(), false);
-
-            if ($inner->getAllAttachmentParts() === []) {
-                $texts[] = $this->textOf($inner);
-            }
+            $texts[] = $this->textOf(Message::from((string) $part->getBinaryContentStream()?->getContents(), false));
         }
 
         return trim(implode("\n\n", array_filter($texts)));

@@ -395,4 +395,17 @@ class InboundEmailTest extends TestCase
         $this->assertSame(1, $this->documents());
         $this->assertSame(InboundEmail::STATUS_PROCESSED, $this->email()->status);
     }
+
+    public function test_a_forwarded_body_counts_when_its_attachments_are_ignored(): void
+    {
+        $inner = "From: shop@shop.test\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=i\r\n\r\n"
+            ."--i\r\nContent-Type: text/plain\r\n\r\nTotal \$23.45\r\n--i\r\nContent-Type: text/calendar\r\nContent-Disposition: attachment; filename=\"a.ics\"\r\n\r\nBEGIN:VCALENDAR\r\n--i--\r\n";
+        $outer = 'Authentication-Results: '.self::PASS."\r\nFrom: admin@example.com\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=o\r\n\r\n"
+            ."--o\r\nContent-Type: text/plain\r\n\r\nfyi\r\n--o\r\nContent-Type: message/rfc822\r\nContent-Disposition: attachment; filename=\"fwd.eml\"\r\n\r\n$inner\r\n--o--\r\n";
+
+        $this->deliver($outer);
+
+        $this->assertSame(1, $this->documents());
+        $this->assertSame(InboundEmail::STATUS_PROCESSED, $this->email()->status);
+    }
 }
