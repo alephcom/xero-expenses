@@ -229,6 +229,18 @@ class DocumentReviewTest extends TestCase
         $this->assertSame(Document::STATUS_READY, $document->refresh()->status);
     }
 
+    public function test_a_warning_appearing_on_an_unrelated_render_clears_the_tick(): void
+    {
+        $document = $this->document($this->reading(['total' => '130.00']));
+        $component = $this->review($document)->set('accept', true);
+
+        $this->document($this->reading(['total' => '130.00']), name: 'late.pdf');
+
+        $component->call('$refresh')->assertSee('late.pdf')->assertSet('accept', false)
+            ->call('markReady')->assertHasErrors('accept');
+        $this->assertSame(Document::STATUS_NEEDS_REVIEW, $document->refresh()->status);
+    }
+
     public function test_an_old_page_cannot_replace_newer_edits_with_the_reading(): void
     {
         $document = $this->document($this->reading());

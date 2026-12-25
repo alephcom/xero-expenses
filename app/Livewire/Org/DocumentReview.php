@@ -184,7 +184,13 @@ class DocumentReview extends Component
         $pending = in_array($document->status, Document::PENDING_STATUSES, true);
         $warnings = $pending ? [] : $this->warnings($document, $fields, $checks, $duplicates);
 
-        $this->shownWarnings = $pending ? [] : $this->signature($document, $warnings, $fields, $duplicates);
+        $shown = $pending ? [] : $this->signature($document, $warnings, $fields, $duplicates);
+
+        // A tick never carries over to a warning that appeared after it, whatever caused this render.
+        if (array_diff($shown, $this->shownWarnings) !== []) {
+            $this->accept = false;
+        }
+        $this->shownWarnings = $shown;
         $this->shownReadingId = $reading?->id;
 
         return view('livewire.org.document-review', [
