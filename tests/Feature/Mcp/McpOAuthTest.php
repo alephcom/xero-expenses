@@ -7,6 +7,7 @@ use App\Jobs\SyncXeroReviewerAccessJob;
 use App\Livewire\Profile\ConnectedAssistants;
 use App\Models\McpAuditEntry;
 use App\Models\User;
+use App\Support\AssistantConnectionLock;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
@@ -220,7 +221,8 @@ class McpOAuthTest extends TestCase
         });
 
         // The body names the client that is used, so a different one in the header must not divert the lock.
-        $this->withBasicAuth('another-client', '')->post('/oauth/token', [
+        $other = (string) Str::uuid();
+        $this->withBasicAuth($other, '')->post('/oauth/token', [
             'grant_type' => 'refresh_token', 'client_id' => $tokens['client_id'], 'refresh_token' => $tokens['refresh_token'],
         ])->assertOk();
         $this->assertGreaterThan($outside, $levelDuringRenewal);
@@ -228,7 +230,18 @@ class McpOAuthTest extends TestCase
         $this->forgetSignIn();
         Livewire::actingAs($user)->test(ConnectedAssistants::class)->call('disconnect', $tokens['client_id']);
 
-        $this->assertSame([[$tokens['client_id'], 'another-client'], [$tokens['client_id']]], $clientQueries);
+        $this->assertSame([[$tokens['client_id'], $other], [$tokens['client_id']]], $clientQueries);
+    }
+
+    public function test_only_client_ids_a_uuid_column_accepts_are_locked(): void
+    {
+        $id = (string) Str::uuid();
+        $forms = [$id, '{'.$id.'}', str_replace('-', '', $id)];
+        DB::enableQueryLog();
+
+        AssistantConnectionLock::hold([...$forms, 'another-client', ''], fn (): null => null);
+
+        $this->assertSame($forms, DB::getQueryLog()[0]['bindings']);
     }
 
     public function test_one_user_cannot_disconnect_anothers_assistant(): void

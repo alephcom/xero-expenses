@@ -23,6 +23,13 @@ class AssistantConnectionLock
      */
     public static function hold(array $clientIds, Closure $callback): mixed
     {
+        // PostgreSQL refuses to compare a uuid column with anything else. Accept every form it would, and leave
+        // rejecting the rest to Passport.
+        $clientIds = array_values(array_filter(
+            $clientIds,
+            fn (string $id): bool => preg_match('/^[0-9a-f]{32}$/i', str_replace(['{', '}', '-'], '', $id)) === 1,
+        ));
+
         return DB::transaction(function () use ($clientIds, $callback): mixed {
             Passport::client()->newQuery()->whereKey($clientIds)->orderBy('id')->lockForUpdate()->pluck('id');
 

@@ -34,7 +34,7 @@ class XeroLineReviewWritebackService
         if ($only === LineReviewPush::Note) {
             return;
         }
-        $this->syncService->refreshLinkedTransactionsForSource($organisation, $review->parent_transaction_id);
+        $this->syncService->refreshLinksAfterPush($organisation, $review);
     }
 
     /**

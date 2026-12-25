@@ -10,6 +10,7 @@ use App\Models\Organisation;
 use App\Models\SyncRun;
 use App\Models\XeroAccount;
 use App\Models\XeroContact;
+use App\Services\ExpenseReview\LineReviewUpdater;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -100,12 +101,19 @@ class XeroSyncService
             throw new \RuntimeException('Sync run is not in queued state.');
         }
 
-        $syncRun->update([
-            'status' => SyncRun::STATUS_RUNNING,
-            'started_at' => now(),
-            'date_from' => $dateFrom->toDateString(),
-            'date_to' => $dateTo->toDateString(),
-        ]);
+        // Only while still queued: a new sync request may have given up on this run since it was read above.
+        $started = SyncRun::withoutGlobalScopes()
+            ->whereKey($syncRun->id)
+            ->where('status', SyncRun::STATUS_QUEUED)
+            ->update([
+                'status' => SyncRun::STATUS_RUNNING,
+                'started_at' => now(),
+                'date_from' => $dateFrom->toDateString(),
+                'date_to' => $dateTo->toDateString(),
+            ]);
+        if ($started === 0) {
+            throw new \RuntimeException('Sync run is not in queued state.');
+        }
         $syncRun->refresh();
 
         return $syncRun;
@@ -482,11 +490,16 @@ class XeroSyncService
     }
 
     /**
-     * Re-fetch billable expense links for a single source transaction (after a write-back) and replace
-     * only those local rows, instead of re-downloading every link in the organisation.
+     * After sending a line's review to Xero, re-fetch the billable links of its transaction and replace only
+     * those local rows, instead of re-downloading every link in the organisation.
+     *
+     * Only this line's review is updated from them. Other lines may have changes still waiting to be sent.
+     *
+     * @param  LineReview  $pushed  as it was when it was sent
      */
-    public function refreshLinkedTransactionsForSource(Organisation $organisation, string $sourceTransactionId): void
+    public function refreshLinksAfterPush(Organisation $organisation, LineReview $pushed): void
     {
+        $sourceTransactionId = $pushed->parent_transaction_id;
         $rows = $this->fetchLinkedTransactionRows($organisation, ['SourceTransactionID' => $sourceTransactionId]);
 
         DB::transaction(function () use ($organisation, $sourceTransactionId, $rows): void {
@@ -499,7 +512,19 @@ class XeroSyncService
             }
         });
 
-        $this->reconcileLineReviewInvoiceFlagsFromLinkedTransactions($organisation);
+        DB::transaction(function () use ($organisation, $pushed): void {
+            $this->lockLineReviews($organisation);
+
+            // Changed again while it was being sent: that change has its own push, which must still see it.
+            $current = LineReview::withoutGlobalScopes()->find($pushed->id);
+            if ($current === null
+                || $current->needs_invoicing !== $pushed->needs_invoicing
+                || $current->selected_contact_id !== $pushed->selected_contact_id) {
+                return;
+            }
+
+            $this->reconcileLineReviews($organisation, $pushed);
+        });
     }
 
     private function replaceLinkedTransactionLines(Organisation $organisation): void
@@ -571,9 +596,26 @@ class XeroSyncService
      */
     public function reconcileLineReviewInvoiceFlagsFromLinkedTransactions(Organisation $organisation): void
     {
-        $this->upsertLineReviewsForOpenBillableLinks($organisation);
-        $this->upsertLineReviewsForAllocatedBillableLinks($organisation);
-        $this->clearLineReviewsWhoseBillableLinkWasRemoved($organisation);
+        DB::transaction(function () use ($organisation): void {
+            $this->lockLineReviews($organisation);
+            $this->reconcileLineReviews($organisation);
+        });
+    }
+
+    /**
+     * The lock {@see LineReviewUpdater::exclusively()} takes, so nothing here lands between a
+     * person's change being checked and being saved.
+     */
+    private function lockLineReviews(Organisation $organisation): void
+    {
+        Organisation::query()->whereKey($organisation->id)->lockForUpdate()->value('id');
+    }
+
+    private function reconcileLineReviews(Organisation $organisation, ?LineReview $only = null): void
+    {
+        $this->upsertLineReviewsForOpenBillableLinks($organisation, $only);
+        $this->upsertLineReviewsForAllocatedBillableLinks($organisation, $only);
+        $this->clearLineReviewsWhoseBillableLinkWasRemoved($organisation, $only);
     }
 
     /**
@@ -581,10 +623,11 @@ class XeroSyncService
      * Xero: clear needs_invoicing so the line stops showing as pending. Reviews with no recorded
      * link (the user ticked Invoice? and the push hasn't created one yet) are left alone.
      */
-    private function clearLineReviewsWhoseBillableLinkWasRemoved(Organisation $organisation): void
+    private function clearLineReviewsWhoseBillableLinkWasRemoved(Organisation $organisation, ?LineReview $only): void
     {
         LineReview::withoutGlobalScopes()
             ->where('line_reviews.organisation_id', $organisation->id)
+            ->when($only !== null, fn ($q) => $q->whereKey($only->id))
             ->whereNotNull('line_reviews.xero_billable_link_id')
             ->whereNotExists(function ($query): void {
                 $query->selectRaw('1')
@@ -600,7 +643,7 @@ class XeroSyncService
             ]);
     }
 
-    private function upsertLineReviewsForOpenBillableLinks(Organisation $organisation): void
+    private function upsertLineReviewsForOpenBillableLinks(Organisation $organisation, ?LineReview $only): void
     {
         $pairs = DB::table('expense_lines as el')
             ->join('linked_transaction_lines as ltl', function ($join): void {
@@ -609,6 +652,9 @@ class XeroSyncService
                     ->on('ltl.source_line_item_id', '=', 'el.line_item_id');
             })
             ->where('el.organisation_id', $organisation->id)
+            ->when($only !== null, fn ($q) => $q->where('el.source_kind', $only->source_kind)
+                ->where('el.parent_transaction_id', $only->parent_transaction_id)
+                ->where('el.line_item_id', $only->line_item_id))
             ->whereNotNull('ltl.contact_id')
             ->whereNull('ltl.target_transaction_id')
             ->select([
@@ -657,7 +703,7 @@ class XeroSyncService
         }
     }
 
-    private function upsertLineReviewsForAllocatedBillableLinks(Organisation $organisation): void
+    private function upsertLineReviewsForAllocatedBillableLinks(Organisation $organisation, ?LineReview $only): void
     {
         $pairs = DB::table('expense_lines as el')
             ->join('linked_transaction_lines as ltl', function ($join): void {
@@ -666,6 +712,9 @@ class XeroSyncService
                     ->on('ltl.source_line_item_id', '=', 'el.line_item_id');
             })
             ->where('el.organisation_id', $organisation->id)
+            ->when($only !== null, fn ($q) => $q->where('el.source_kind', $only->source_kind)
+                ->where('el.parent_transaction_id', $only->parent_transaction_id)
+                ->where('el.line_item_id', $only->line_item_id))
             ->whereNotNull('ltl.target_transaction_id')
             ->select([
                 'el.organisation_id',

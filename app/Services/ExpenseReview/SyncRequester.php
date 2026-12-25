@@ -11,6 +11,7 @@ use Carbon\Carbon;
 use Closure;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Throwable;
 
 /**
  * Starts a queued Xero sync, one at a time per organisation. Callers must authorize the user first.
@@ -36,8 +37,9 @@ class SyncRequester
             throw new SyncRequestRefusedException(__('A sync is already in progress for this organisation.'));
         }
 
+        $run = null;
         try {
-            return DB::transaction(function () use ($organisation, $user, $dateFrom, $dateTo, $alongside): SyncRun {
+            return DB::transaction(function () use ($organisation, $user, $dateFrom, $dateTo, $alongside, &$run): SyncRun {
                 // Unlike the lock above, this can't expire before the new run is saved.
                 Organisation::query()->whereKey($organisation->id)->lockForUpdate()->value('id');
 
@@ -67,6 +69,24 @@ class SyncRequester
 
                 return $run;
             });
+        } catch (Throwable $e) {
+            // Queues outside the database are handed the job once the run is saved. If that failed, close the
+            // run, or it would block other syncs until it went stale. A run that was rolled back isn't there.
+            $closed = $run === null ? 0 : SyncRun::withoutGlobalScopes()
+                ->whereKey($run->id)
+                ->where('status', SyncRun::STATUS_QUEUED)
+                ->update([
+                    'status' => SyncRun::STATUS_FAILED,
+                    'finished_at' => now(),
+                    'error_message' => __('Sync did not start. Please try again.'),
+                ]);
+            if ($closed === 0) {
+                throw $e;
+            }
+
+            report($e);
+
+            throw new SyncRequestRefusedException(__('Sync did not start. Please try again.'));
         } finally {
             $lock->release();
         }

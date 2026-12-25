@@ -149,7 +149,10 @@ class PushLineReviewToXeroJob implements ShouldQueue
         $review->refresh();
         $otherPartFailed = $review->xero_push_error !== null && $review->xero_push_error_part !== $this->only;
         $review->forceFill([
-            'xero_push_error' => $message,
+            // Reconnecting retries by this message, so another error mustn't hide it.
+            'xero_push_error' => $otherPartFailed && $review->xero_push_error === XeroReauthorizationRequiredException::MESSAGE
+                ? $review->xero_push_error
+                : $message,
             'xero_push_error_part' => $otherPartFailed ? null : $this->only,
         ])->saveQuietly();
     }

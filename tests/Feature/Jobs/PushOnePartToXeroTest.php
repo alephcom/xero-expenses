@@ -3,6 +3,7 @@
 namespace Tests\Feature\Jobs;
 
 use App\Enums\LineReviewPush;
+use App\Exceptions\XeroReauthorizationRequiredException;
 use App\Jobs\PushLineReviewToXeroJob;
 use App\Models\LineReview;
 use App\Models\Organisation;
@@ -10,6 +11,7 @@ use App\Services\Xero\XeroApiClient;
 use App\Services\Xero\XeroLineReviewWritebackService;
 use App\Services\Xero\XeroSyncService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Mockery;
 use Tests\TestCase;
@@ -78,5 +80,78 @@ class PushOnePartToXeroTest extends TestCase
 
         $this->push(null);
         $this->assertNull($this->review->xero_push_error);
+    }
+
+    public function test_a_later_failure_does_not_hide_that_xero_needs_reconnecting(): void
+    {
+        $this->push(LineReviewPush::Invoicing, XeroReauthorizationRequiredException::MESSAGE);
+        $this->push(LineReviewPush::Note, 'Note refused');
+
+        $this->assertSame(XeroReauthorizationRequiredException::MESSAGE, $this->review->xero_push_error);
+        $this->assertNull($this->review->xero_push_error_part);
+    }
+
+    public function test_an_invoicing_push_leaves_other_lines_unsent_changes_alone(): void
+    {
+        $contact = (string) Str::uuid();
+        $this->addLine($this->review->line_item_id);
+        $this->review->update(['needs_invoicing' => true, 'selected_contact_id' => $contact]);
+        // Another line of the same transaction is still linked in Xero, but someone has just unticked it here.
+        $other = $this->review->replicate()->fill(['line_item_id' => (string) Str::uuid(), 'needs_invoicing' => false]);
+        $other->save();
+        $this->addLine($other->line_item_id);
+
+        $this->sendInvoicing([$this->link($this->review, $contact), $this->link($other, $contact)]);
+
+        $this->assertNotNull($this->review->refresh()->xero_billable_link_id);
+        $this->assertFalse($other->refresh()->needs_invoicing);
+    }
+
+    public function test_an_invoicing_push_keeps_a_change_made_to_the_line_while_it_ran(): void
+    {
+        $contact = (string) Str::uuid();
+        $this->addLine($this->review->line_item_id);
+        $this->review->update(['needs_invoicing' => true, 'selected_contact_id' => $contact]);
+
+        $this->sendInvoicing([$this->link($this->review, $contact)], function (): void {
+            LineReview::withoutGlobalScopes()->whereKey($this->review->id)->update(['needs_invoicing' => false]);
+        });
+
+        $this->assertFalse($this->review->refresh()->needs_invoicing);
+    }
+
+    /**
+     * @param  list<array<string, string>>  $links  what Xero holds
+     */
+    private function sendInvoicing(array $links, ?\Closure $meanwhile = null): void
+    {
+        $client = Mockery::mock(XeroApiClient::class);
+        $client->shouldReceive('get')->andReturnUsing(function () use ($links, $meanwhile): array {
+            $meanwhile?->__invoke();
+
+            return ['LinkedTransactions' => $links];
+        });
+
+        (new XeroLineReviewWritebackService($client, new XeroSyncService($client)))
+            ->push($this->organisation, $this->review, LineReviewPush::Invoicing);
+    }
+
+    /** @return array<string, string> */
+    private function link(LineReview $review, string $contactId): array
+    {
+        return [
+            'LinkedTransactionID' => (string) Str::uuid(), 'ContactID' => $contactId, 'SourceTransactionTypeCode' => 'SPEND',
+            'SourceTransactionID' => $review->parent_transaction_id, 'SourceLineItemID' => $review->line_item_id,
+        ];
+    }
+
+    private function addLine(string $lineItemId): void
+    {
+        DB::table('expense_lines')->insert([
+            'organisation_id' => $this->organisation->id, 'source_kind' => 'spend',
+            'parent_transaction_id' => $this->review->parent_transaction_id, 'line_item_id' => $lineItemId,
+            'occurred_on' => '2026-11-10', 'line_amount' => 10, 'currency_code' => 'USD', 'account_code' => '4000',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
     }
 }
