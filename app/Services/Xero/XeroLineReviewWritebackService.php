@@ -29,6 +29,11 @@ class XeroLineReviewWritebackService
         if ($only !== LineReviewPush::Invoicing) {
             $this->syncHistoryNoteIfNeeded($organisation, $review);
         }
+
+        // A note changes no links, and refreshing them would undo invoicing changes still waiting to be sent.
+        if ($only === LineReviewPush::Note) {
+            return;
+        }
         $this->syncService->refreshLinkedTransactionsForSource($organisation, $review->parent_transaction_id);
     }
 

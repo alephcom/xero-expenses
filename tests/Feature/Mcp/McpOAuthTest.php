@@ -7,13 +7,12 @@ use App\Jobs\SyncXeroReviewerAccessJob;
 use App\Livewire\Profile\ConnectedAssistants;
 use App\Models\McpAuditEntry;
 use App\Models\User;
-use App\Support\AssistantConnectionLock;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
-use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Laravel\Passport\Events\AccessTokenCreated;
@@ -204,26 +203,32 @@ class McpOAuthTest extends TestCase
         ])->assertStatus(400);
     }
 
-    public function test_tokens_are_not_issued_while_an_assistant_is_being_disconnected(): void
+    public function test_renewals_and_disconnects_lock_the_client_until_they_are_saved(): void
     {
         $user = User::factory()->create();
         $tokens = $this->connect($user);
-        $renewal = ['grant_type' => 'refresh_token', 'client_id' => $tokens['client_id'], 'refresh_token' => $tokens['refresh_token']];
-        $key = AssistantConnectionLock::key($tokens['client_id']);
-        Sleep::fake(syncWithCarbon: true);
-
-        // Changing the case of the id must not get around the lock.
-        $lock = Cache::lock($key, 30);
-        $this->assertTrue($lock->get());
-        $this->post('/oauth/token', [...$renewal, 'client_id' => strtoupper($tokens['client_id'])])->assertStatus(503);
-        $lock->release();
-
-        $heldDuringRenewal = false;
-        Event::listen(AccessTokenCreated::class, function () use ($key, &$heldDuringRenewal): void {
-            $heldDuringRenewal = ! Cache::lock($key, 30)->get();
+        $outside = DB::transactionLevel();
+        $clientQueries = [];
+        DB::listen(function (QueryExecuted $query) use (&$clientQueries, $outside): void {
+            if (str_starts_with(str_replace(['"', '`'], '', $query->sql), 'select id from oauth_clients') && DB::transactionLevel() > $outside) {
+                $clientQueries[] = $query->bindings;
+            }
         });
-        $this->post('/oauth/token', $renewal)->assertOk();
-        $this->assertTrue($heldDuringRenewal);
+        $levelDuringRenewal = null;
+        Event::listen(AccessTokenCreated::class, function () use (&$levelDuringRenewal): void {
+            $levelDuringRenewal = DB::transactionLevel();
+        });
+
+        // The body names the client that is used, so a different one in the header must not divert the lock.
+        $this->withBasicAuth('another-client', '')->post('/oauth/token', [
+            'grant_type' => 'refresh_token', 'client_id' => $tokens['client_id'], 'refresh_token' => $tokens['refresh_token'],
+        ])->assertOk();
+        $this->assertGreaterThan($outside, $levelDuringRenewal);
+
+        $this->forgetSignIn();
+        Livewire::actingAs($user)->test(ConnectedAssistants::class)->call('disconnect', $tokens['client_id']);
+
+        $this->assertSame([[$tokens['client_id'], 'another-client'], [$tokens['client_id']]], $clientQueries);
     }
 
     public function test_one_user_cannot_disconnect_anothers_assistant(): void

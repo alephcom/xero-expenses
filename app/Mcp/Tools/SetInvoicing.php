@@ -126,7 +126,9 @@ class SetInvoicing extends XeroWriteTool
                     'description' => $line['description'],
                     'amount' => $line['amount'],
                     'currency' => $line['currency'],
-                    'current_customer' => $line['invoice_to']['name'] ?? null,
+                    // Also what makes a confirmation lapse when someone changes either one.
+                    'currently_flagged' => $line['needs_invoicing'],
+                    'current_customer' => $line['invoice_to'],
                     'effect' => match (true) {
                         $line['invoiced_in_xero'] => 'Skipped: already on an invoice in Xero.',
                         ! $needsInvoicing => 'Flag removed, and any billable expense for it in Xero deleted.',

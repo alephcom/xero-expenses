@@ -34,7 +34,7 @@ class ConnectedAssistants extends Component
         /** @var User $user */
         $user = auth()->user();
 
-        AssistantConnectionLock::hold($clientId, function () use ($user, $clientId): void {
+        AssistantConnectionLock::hold([$clientId], function () use ($user, $clientId): void {
             $tokenIds = $user->tokens()->where('client_id', $clientId)->pluck('id');
 
             Passport::refreshToken()->newQuery()->whereIn('access_token_id', $tokenIds)->update(['revoked' => true]);

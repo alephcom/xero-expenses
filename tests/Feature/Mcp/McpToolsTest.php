@@ -324,13 +324,19 @@ class McpToolsTest extends TestCase
             'line_item_id' => $item, 'selected_contact_id' => $this->contact($organisation, 'Zeta Ltd'),
         ]);
         $arguments = ['organisation' => $organisation->public_id, 'line_ids' => [$lineId], 'needs_invoicing' => true];
-        $token = $this->structured(SetInvoicing::class, $arguments)['confirmation_token'];
 
-        // The assistant keeps each line's own customer, and someone picks another on the review page.
-        $review->update(['selected_contact_id' => $this->contact($organisation, 'Other Ltd')]);
+        // Changes someone makes on the review page after the preview. The new customer has the same name.
+        foreach ([
+            ['selected_contact_id' => $this->contact($organisation, 'Zeta Ltd')],
+            ['needs_invoicing' => true],
+            ['needs_invoicing' => false],
+        ] as $edit) {
+            $token = $this->structured(SetInvoicing::class, $arguments)['confirmation_token'];
+            $review->update($edit);
 
-        $this->callTool(SetInvoicing::class, [...$arguments, 'confirmation_token' => $token])
-            ->assertHasErrors(['the lines have changed since the preview']);
+            $this->callTool(SetInvoicing::class, [...$arguments, 'confirmation_token' => $token])
+                ->assertHasErrors(['the lines have changed since the preview']);
+        }
         Queue::assertNothingPushed();
     }
 

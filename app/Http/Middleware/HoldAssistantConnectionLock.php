@@ -4,7 +4,6 @@ namespace App\Http\Middleware;
 
 use App\Support\AssistantConnectionLock;
 use Closure;
-use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -15,16 +14,13 @@ class HoldAssistantConnectionLock
 {
     public function handle(Request $request, Closure $next): Response
     {
-        $clientId = $request->getUser() ?? $request->input('client_id');
-
-        if (! $request->routeIs('passport.token') || ! is_string($clientId)) {
+        if (! $request->routeIs('passport.token')) {
             return $next($request);
         }
 
-        try {
-            return AssistantConnectionLock::hold($clientId, fn (): Response => $next($request));
-        } catch (LockTimeoutException) {
-            return response()->json(['error' => 'temporarily_unavailable'], 503, ['Retry-After' => '5']);
-        }
+        // A client may identify itself either way. Lock both, so it can't name one and use the other.
+        $clientIds = array_values(array_filter([$request->input('client_id'), $request->getUser()], is_string(...)));
+
+        return AssistantConnectionLock::hold($clientIds, fn (): Response => $next($request));
     }
 }

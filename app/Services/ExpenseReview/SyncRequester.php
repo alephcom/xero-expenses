@@ -37,16 +37,19 @@ class SyncRequester
         }
 
         try {
-            SyncRun::failStaleRuns($organisation->id);
-
-            if (SyncRun::withoutGlobalScopes()
-                ->where('organisation_id', $organisation->id)
-                ->whereIn('status', [SyncRun::STATUS_QUEUED, SyncRun::STATUS_RUNNING])
-                ->exists()) {
-                throw new SyncRequestRefusedException(__('A sync is already in progress for this organisation.'));
-            }
-
             return DB::transaction(function () use ($organisation, $user, $dateFrom, $dateTo, $alongside): SyncRun {
+                // Unlike the lock above, this can't expire before the new run is saved.
+                Organisation::query()->whereKey($organisation->id)->lockForUpdate()->value('id');
+
+                SyncRun::failStaleRuns($organisation->id);
+
+                if (SyncRun::withoutGlobalScopes()
+                    ->where('organisation_id', $organisation->id)
+                    ->whereIn('status', [SyncRun::STATUS_QUEUED, SyncRun::STATUS_RUNNING])
+                    ->exists()) {
+                    throw new SyncRequestRefusedException(__('A sync is already in progress for this organisation.'));
+                }
+
                 $run = SyncRun::create([
                     'organisation_id' => $organisation->id,
                     'status' => SyncRun::STATUS_QUEUED,

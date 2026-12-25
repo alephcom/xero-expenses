@@ -103,7 +103,7 @@ Claude's web and desktop apps connect from Anthropic's servers, so the app must 
 
 | Level | Allows |
 | --- | --- |
-| Off | Nothing beyond the organisation's name |
+| Off | Only the organisation's name and id, and the member's role in it |
 | Read only | Search lines and contacts, totals, sync status |
 | Read and mark as reviewed | Also marks lines reviewed or not reviewed, in this app only |
 | Full | Also flags lines for invoicing, changes notes and starts syncs, which reach Xero |
@@ -124,6 +124,7 @@ Expense data that an assistant reads is sent to the company that runs it. Read X
 - Keep **`XERO_ALLOW_OPEN_SIGNUP=false`** unless you intentionally allow anyone to create an account via Xero.
 - Use a **shared cache store that supports locks** (e.g. `CACHE_STORE=database` or Redis) for every web server and queue worker. Xero token refreshes and the one-Xero-job-per-organisation lock depend on it.
 - Keep the queue's **`retry_after`** above the sync job timeout (900s). The default is 960s; lowering it lets a long sync be picked up by a second worker.
+- The default database queue saves a change and its Xero job together. With Redis, SQS or Beanstalkd the job is sent just after the change is saved, so a crash or queue outage at that moment can leave a change that never reaches Xero. Saving it again sends it.
 - Run **`php artisan queue:restart`** after each deploy so workers load the new code.
 
 ## Optional: seeded test user

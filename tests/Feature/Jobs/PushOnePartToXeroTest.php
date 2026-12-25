@@ -52,9 +52,8 @@ class PushOnePartToXeroTest extends TestCase
         $client = Mockery::mock(XeroApiClient::class);
         $client->shouldReceive('put')->once()->withArgs(fn ($org, string $path): bool => str_ends_with($path, '/History'));
         $sync = Mockery::mock(XeroSyncService::class);
-        $sync->shouldReceive('refreshLinkedTransactionsForSource');
 
-        // Any other client call, such as reading or deleting a link, fails the mock.
+        // Any other call, such as reading, deleting or refreshing links, fails the mocks.
         (new XeroLineReviewWritebackService($client, $sync))->push($this->organisation, $this->review, LineReviewPush::Note);
     }
 

@@ -3,35 +3,30 @@
 namespace App\Support;
 
 use Closure;
-use Illuminate\Contracts\Cache\LockTimeoutException;
-use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Laravel\Passport\Passport;
 
 /**
  * Stops tokens being issued to an OAuth client while a user disconnects it. Otherwise a renewal already past
  * its checks could store new tokens just after the disconnect revoked the old ones.
+ *
+ * Locks the client's row rather than using a cache lock, which could expire before the tokens are stored.
  */
 class AssistantConnectionLock
 {
-    private const HOLD_SECONDS = 30;
-
-    private const WAIT_SECONDS = 5;
-
     /**
      * @template T
      *
+     * @param  list<string>  $clientIds
      * @param  Closure(): T  $callback
      * @return T
-     *
-     * @throws LockTimeoutException
      */
-    public static function hold(string $clientId, Closure $callback): mixed
+    public static function hold(array $clientIds, Closure $callback): mixed
     {
-        return Cache::lock(self::key($clientId), self::HOLD_SECONDS)->block(self::WAIT_SECONDS, $callback);
-    }
+        return DB::transaction(function () use ($clientIds, $callback): mixed {
+            Passport::client()->newQuery()->whereKey($clientIds)->orderBy('id')->lockForUpdate()->pluck('id');
 
-    public static function key(string $clientId): string
-    {
-        // Some databases match ids regardless of case, so the lock has to as well.
-        return 'assistant-connection:'.hash('sha256', strtolower($clientId));
+            return $callback();
+        });
     }
 }

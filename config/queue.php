@@ -33,6 +33,7 @@ return [
 
         'sync' => [
             'driver' => 'sync',
+            'after_commit' => true,
         ],
 
         'database' => [
