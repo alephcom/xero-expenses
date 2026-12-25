@@ -117,6 +117,22 @@ Claude's web and desktop apps connect from Anthropic's servers, so the app must 
 
 Expense data that an assistant reads is sent to the company that runs it. Read Xero's terms in full before you turn this on in production.
 
+## Docker with a Cloudflare Tunnel
+
+`compose.yaml` runs the app, a queue worker, the scheduler, MySQL 8.4 and `cloudflared`. No ports are published on the host, so it works as a project in [Arcane](https://getarcane.app/) or with plain Docker Compose.
+
+1. **Image:** GitHub Actions publishes `ghcr.io/alephcom/xero-expenses` on each push to `main` and each `v*` tag (amd64 only). A new package is private: add GitHub registry credentials where you deploy, or make the package public.
+2. **Tunnel:** in Cloudflare Zero Trust, create a tunnel, add a public hostname pointing to `http://web:80`, and copy the token.
+3. **Xero:** register `https://your-hostname/xero/callback` as the redirect URI.
+4. **Deploy:** create a project from `compose.yaml`, with the variables in [`.env.docker.example`](.env.docker.example) as its `.env`. Migrations run when `web` starts.
+5. Sign in with the `XERO_BOOTSTRAP_EMAIL` account. For global admin: `docker compose exec --user www-data web php artisan users:admin you@example.com`.
+
+- **Update:** pull the new image and redeploy (`docker compose pull && docker compose up -d`).
+- **Backups:** the database (`db-data` volume), uploaded documents (`app-storage` volume) and `APP_KEY`, together. For example: `docker compose exec -T db sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysqldump --no-tablespaces -u "$MYSQL_USER" "$MYSQL_DATABASE"' > backup.sql`
+- **Other settings:** anything in `.env.example` can be added to `.env`.
+- **MCP:** set `PASSPORT_PRIVATE_KEY` and `PASSPORT_PUBLIC_KEY` (the contents of the keys made by `php artisan passport:keys`). Cloudflare Access or bot challenges on the hostname can block Claude.
+- **Build it yourself:** `docker build -t xero-expenses .`, then set `APP_IMAGE=xero-expenses`.
+
 ## Production notes
 
 - Set **`APP_DEBUG=false`**, **`APP_URL`** to your real HTTPS origin, and **`SESSION_SECURE_COOKIE=true`** behind TLS.
