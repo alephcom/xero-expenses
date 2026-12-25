@@ -44,7 +44,9 @@ class XeroSyncServiceAtomicReplaceTest extends TestCase
             'updated_at' => now(),
         ]);
 
+        Http::preventStrayRequests();
         Http::fake([
+            'api.xero.com/api.xro/2.0/TaxRates*' => Http::response(['TaxRates' => []]),
             'api.xero.com/api.xro/2.0/Organisation*' => Http::response(['Organisations' => []]),
             'api.xero.com/api.xro/2.0/Accounts*' => Http::response(['Accounts' => []]),
             'api.xero.com/api.xro/2.0/Contacts*' => Http::response(['Contacts' => []]),
@@ -58,6 +60,7 @@ class XeroSyncServiceAtomicReplaceTest extends TestCase
             // expected
         }
 
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/BankTransactions'));
         $this->assertSame(1, ExpenseLine::withoutGlobalScopes()->where('organisation_id', $org->id)->count());
     }
 }

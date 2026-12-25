@@ -14,6 +14,7 @@ use App\Models\XeroTaxRate;
 use App\Models\XeroTransaction;
 use App\Services\ExpenseReview\LineReviewUpdater;
 use Carbon\Carbon;
+use Closure;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -41,13 +42,16 @@ class XeroSyncService
             $expenseAccountIds = $this->expenseAccountIds($organisation);
 
             $this->touchSyncStep($syncRun, 'tax_rates');
-            $this->syncTaxRates($organisation);
+            $this->forReceiptMatching($organisation, $syncRun, fn () => $this->syncTaxRates($organisation));
 
             $this->touchSyncStep($syncRun, 'contacts');
             $this->syncContactsPaged($organisation);
 
             $this->touchSyncStep($syncRun, 'expense_lines');
-            $this->replaceExpenseLinesForRange($organisation, $dateFrom, $dateTo, $expenseAccountIds);
+            $transactions = $this->replaceExpenseLinesForRange($organisation, $dateFrom, $dateTo, $expenseAccountIds);
+            $this->forReceiptMatching($organisation, $syncRun, fn () => DB::transaction(
+                fn () => $this->mirrorTransactions($organisation, $dateFrom, $dateTo, $transactions)
+            ));
 
             $this->touchSyncStep($syncRun, 'linked_transactions');
             $this->replaceLinkedTransactionLines($organisation);
@@ -130,6 +134,26 @@ class XeroSyncService
             'meta' => array_merge($syncRun->meta ?? [], ['step' => $step]),
         ]);
         $syncRun->refresh();
+    }
+
+    /**
+     * Data only receipt matching needs. Its failure is recorded on the run and must not stop the expense
+     * review from refreshing. A lost connection to Xero still fails the sync, so it asks to reconnect.
+     */
+    private function forReceiptMatching(Organisation $organisation, SyncRun $syncRun, Closure $work): void
+    {
+        try {
+            $work();
+        } catch (XeroReauthorizationRequiredException $e) {
+            throw $e;
+        } catch (Throwable $e) {
+            Log::error('Xero data for receipt matching could not be updated', [
+                'organisation_id' => $organisation->id,
+                'sync_run_id' => $syncRun->id,
+                'exception' => $e,
+            ]);
+            $syncRun->update(['meta' => [...($syncRun->meta ?? []), SyncRun::META_MATCHING_FAILED => true]]);
+        }
     }
 
     /**
@@ -274,22 +298,21 @@ class XeroSyncService
 
     /**
      * @param  list<string>  $expenseAccountIds
+     * @return array<string, array<string, mixed>> Every transaction fetched, keyed by Xero ID
      */
     private function replaceExpenseLinesForRange(
         Organisation $organisation,
         Carbon $dateFrom,
         Carbon $dateTo,
         array $expenseAccountIds,
-    ): void {
+    ): array {
         // Fetch everything before deleting so a failed Xero call leaves existing lines intact.
         $rows = [];
         $transactions = [];
         $this->collectSpendLines($organisation, $dateFrom, $dateTo, $expenseAccountIds, $rows, $transactions);
         $this->collectBillLines($organisation, $dateFrom, $dateTo, $expenseAccountIds, $rows, $transactions);
 
-        DB::transaction(function () use ($organisation, $dateFrom, $dateTo, $rows, $transactions): void {
-            $this->mirrorTransactions($organisation, $dateFrom, $dateTo, $transactions);
-
+        DB::transaction(function () use ($organisation, $dateFrom, $dateTo, $rows): void {
             ExpenseLine::withoutGlobalScopes()
                 ->where('organisation_id', $organisation->id)
                 ->whereBetween('occurred_on', [$dateFrom->toDateString(), $dateTo->toDateString()])
@@ -299,6 +322,8 @@ class XeroSyncService
                 ExpenseLine::withoutGlobalScopes()->insert($chunk);
             }
         });
+
+        return $transactions;
     }
 
     /**
@@ -440,15 +465,25 @@ class XeroSyncService
             'total_tax' => isset($source['TotalTax']) ? (float) $source['TotalTax'] : null,
             'currency_code' => $currency,
             'xero_contact_id' => $contact ? (string) $contact : null,
-            'reference' => $reference ? Str::limit((string) $reference, 490) : null,
+            'reference' => $reference !== null && $reference !== '' ? Str::limit((string) $reference, 490) : null,
             'status' => $source['Status'] ?? null,
             'has_attachments' => filter_var($source['HasAttachments'] ?? false, FILTER_VALIDATE_BOOL),
             'is_reconciled' => isset($source['IsReconciled']) ? filter_var($source['IsReconciled'], FILTER_VALIDATE_BOOL) : null,
-            'xero_updated_at' => $updated ? $this->parseXeroDate($updated)->utc()->toDateTimeString() : null,
+            'xero_updated_at' => $this->updatedAt($updated),
             'removed_at' => null,
             'created_at' => now(),
             'updated_at' => now(),
         ];
+    }
+
+    /** Only informational, so an unreadable value must not stop the sync. */
+    private function updatedAt(mixed $value): ?string
+    {
+        try {
+            return $value ? $this->parseXeroDate($value)->utc()->toDateTimeString() : null;
+        } catch (Throwable) {
+            return null;
+        }
     }
 
     /**

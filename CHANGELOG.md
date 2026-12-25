@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Sync is safer with the new matching data:** A failure fetching tax rates or saving transaction totals no longer stops the expense review refreshing (the Documents page says so). `xero:sync` now takes the same lock as queued syncs, `xero:transactions` rejects unclear dates, and a reference of `0` is kept.
+
 - **Xero data for matching receipts:** Each sync now keeps every spend money transaction and bill (with totals) and the organisation's tax rates. `php artisan xero:transactions <organisation>` summarises them. The expense review page is unchanged.
 - **New Xero permissions:** The default scopes are now the granular `accounting.invoices` and `accounting.banktransactions`, plus `accounting.attachments`. Update `XERO_SCOPES` in `.env` if you set it, then reconnect Xero.
 

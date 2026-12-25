@@ -22,6 +22,9 @@ class SyncRun extends Model
 
     public const STATUS_FAILED = 'failed';
 
+    /** Set in meta when the sync worked but the data used to match receipts could not be updated. */
+    public const META_MATCHING_FAILED = 'matching_data_failed';
+
     /**
      * A queued or running run untouched for this long belongs to a worker that died or never started;
      * kept above the sync job's timeout so live runs are never expired.

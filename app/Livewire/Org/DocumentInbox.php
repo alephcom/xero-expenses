@@ -4,6 +4,7 @@ namespace App\Livewire\Org;
 
 use App\Models\Document;
 use App\Models\Organisation;
+use App\Models\SyncRun;
 use App\Services\Documents\DocumentStore;
 use App\Services\Documents\Extraction\DocumentExtractor;
 use App\Services\Documents\Extraction\QueueExtraction;
@@ -111,6 +112,11 @@ class DocumentInbox extends Component
                 ->orderByDesc('id')
                 ->paginate(25),
             'canRead' => DocumentExtractor::isConfigured(),
+            'matchingDataStale' => (bool) (SyncRun::withoutGlobalScopes()
+                ->where('organisation_id', $this->organisation->id)
+                ->where('status', SyncRun::STATUS_COMPLETED)
+                ->latest('id')
+                ->first()?->meta[SyncRun::META_MATCHING_FAILED] ?? false),
         ]);
     }
 }
