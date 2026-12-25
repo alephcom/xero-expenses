@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\McpAccess;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -21,10 +22,15 @@ class Organisation extends Model
         'last_synced_at',
     ];
 
+    protected $attributes = [
+        'mcp_access' => McpAccess::Off->value,
+    ];
+
     protected function casts(): array
     {
         return [
             'last_synced_at' => 'datetime',
+            'mcp_access' => McpAccess::class,
         ];
     }
 

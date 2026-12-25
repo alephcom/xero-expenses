@@ -5,9 +5,11 @@ namespace App\Providers;
 use App\Models\User;
 use App\Support\OrganisationContext;
 use App\Support\QueueJobLog;
+use Carbon\CarbonInterval;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\ServiceProvider;
+use Laravel\Passport\Passport;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -16,7 +18,12 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        // Assistants only use the authorization code flow; no other grant or route is needed.
+        Passport::$deviceCodeGrantEnabled = false;
+
+        if (! config('mcp.enabled')) {
+            Passport::ignoreRoutes();
+        }
     }
 
     /**
@@ -32,6 +39,10 @@ class AppServiceProvider extends ServiceProvider
         Gate::define('connect-xero', fn (User $user): bool => $user->canConnectXero());
 
         Gate::define('review-account-requests', fn (User $user): bool => (bool) $user->is_admin);
+
+        Passport::tokensExpireIn(CarbonInterval::minutes((int) config('mcp.access_token_minutes')));
+        Passport::refreshTokensExpireIn(CarbonInterval::days((int) config('mcp.refresh_token_days')));
+        Passport::authorizationView('mcp.authorize');
 
         QueueJobLog::register();
 

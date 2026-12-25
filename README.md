@@ -10,6 +10,7 @@ A [Laravel](https://laravel.com/) app that connects to [Xero](https://www.xero.c
 - **Connect Xero** (OAuth 2) to store API tokens per organisation; tokens are encrypted at rest.
 - **Organisations & roles:** admins connect tenants and invite reviewers by email; members only see orgs they belong to.
 - **Expense review UI:** filter, sort, and update line-level review state synced from Xero.
+- **AI assistants** can search and review expenses through an optional [MCP server](#ai-assistants-mcp).
 - **Background sync** via the database queue (`SyncXeroOrganisationJob`), with authorization re-checked when the job runs.
 
 ## Requirements
@@ -81,6 +82,38 @@ Use `QUEUE_CONNECTION=database` (default in `.env.example`) so sync jobs can run
 - Sync is triggered from the app (e.g. after connection / review flows) and runs via queued jobs where configured.
 - **`SyncXeroOrganisationJob`** always includes an **initiating user id**; `handle()` verifies that user is still a **member** of the organisation before calling Xero.
 - **CLI:** `php artisan xero:sync {public_id-or-slug}` — pass **`--acting-user={id}`** with a user who belongs to that org. Optional: `--from=YYYY-MM-DD`, `--to=YYYY-MM-DD`, `--queue` to dispatch instead of running inline.
+
+## AI assistants (MCP)
+
+Members can review expenses from an AI assistant such as Claude, through an MCP server at `/mcp`. It is off by default.
+
+### Set up
+
+1. Run `php artisan migrate`.
+2. Create signing keys with `php artisan passport:keys`, or set `PASSPORT_PRIVATE_KEY` and `PASSPORT_PUBLIC_KEY`. Every web server needs the same keys, and they must survive deploys: replacing them disconnects every assistant.
+3. Set `MCP_ENABLED=true`. If you cache config or routes, rebuild those caches.
+4. On the dashboard, an organisation admin picks an access level under **AI assistants**. Each organisation starts at Off.
+5. In Claude, add a custom connector with the address `https://your-domain/mcp`, then sign in with Xero and approve. For Claude Code: `claude mcp add --transport http expenses https://your-domain/mcp`.
+
+Claude's web and desktop apps connect from Anthropic's servers, so the app must be reachable from the internet over HTTPS.
+
+### Access levels
+
+| Level | Allows |
+| --- | --- |
+| Off | Nothing beyond the organisation's name |
+| Read only | Search lines and contacts, totals, sync status |
+| Read and mark as reviewed | Also marks lines reviewed or not reviewed, in this app only |
+| Full | Also flags lines for invoicing, changes notes and starts syncs, which reach Xero |
+
+- Assistants act as the signed-in user. Membership, role and access level are checked on every call.
+- Flagging for invoicing and changing notes return a preview first, and need a second call to apply it. The assistant is told to ask the user in between, but the app cannot check that it did.
+- Changes are listed on the dashboard and stored in `mcp_audit_entries`.
+- Users can disconnect an assistant from their profile.
+- Only assistants that return users to an address in `MCP_REDIRECT_DOMAINS` can connect. The default covers Claude and programs on the user's own computer.
+- The scheduler (`php artisan schedule:run`) removes expired tokens daily.
+
+Expense data that an assistant reads is sent to the company that runs it. Check Xero's developer terms on using API data with AI before you turn this on in production.
 
 ## Production notes
 
