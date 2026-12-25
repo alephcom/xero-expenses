@@ -152,6 +152,23 @@ class PushOnePartToXeroTest extends TestCase
         $this->assertTrue($this->review->refresh()->needs_invoicing);
     }
 
+    public function test_an_older_push_does_not_finish_a_newer_change_to_the_same_values(): void
+    {
+        Queue::fake();
+        $key = new ExpenseLineKey('spend', $this->review->parent_transaction_id, $this->review->line_item_id);
+        $user = User::factory()->create();
+        $set = fn (bool $value) => app(LineReviewUpdater::class)->updateInvoicing($this->organisation, $user, [$key], ['needs_invoicing' => $value]);
+        $set(false);
+        $older = $this->review->fresh();
+        $set(true);
+        $set(false);
+
+        $this->assertFalse($older->finishInvoicingPush());
+        $this->assertNotNull($this->review->refresh()->invoicing_push_pending_at);
+        $this->assertTrue($this->review->finishInvoicingPush());
+        $this->assertNull($this->review->refresh()->invoicing_push_pending_at);
+    }
+
     public function test_a_change_whose_push_was_lost_does_not_shut_out_syncs_for_good(): void
     {
         $contact = (string) Str::uuid();

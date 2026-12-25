@@ -25,6 +25,7 @@ class LineReview extends Model
         'selected_contact_id',
         'xero_billable_link_id',
         'invoicing_push_pending_at',
+        'invoicing_push_token',
         'notes',
         'xero_last_pushed_notes',
         'xero_push_error',
@@ -55,6 +56,7 @@ class LineReview extends Model
         return DB::transaction(function (): bool {
             $current = static::withoutGlobalScopes()->lockForUpdate()->find($this->id);
             if ($current === null
+                || $current->invoicing_push_token !== $this->invoicing_push_token
                 || $current->needs_invoicing !== $this->needs_invoicing
                 || $current->selected_contact_id !== $this->selected_contact_id) {
                 return false;

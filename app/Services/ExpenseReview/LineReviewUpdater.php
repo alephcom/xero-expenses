@@ -13,6 +13,7 @@ use App\Models\XeroContact;
 use App\Support\ExpenseLineKey;
 use Closure;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * Every change a person makes to a line review, from the web page or an AI assistant, goes through here.
@@ -125,7 +126,7 @@ class LineReviewUpdater
                 continue;
             }
 
-            $this->save($organisation, $user, $line, $changes);
+            $this->save($organisation, $user, $line, [...$changes, 'invoicing_push_token' => (string) Str::uuid()]);
             $this->queuePush($organisation, $line, $only);
             $updated[] = $line;
         }

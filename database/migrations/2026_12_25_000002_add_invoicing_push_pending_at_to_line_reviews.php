@@ -10,13 +10,15 @@ return new class extends Migration
     {
         Schema::table('line_reviews', function (Blueprint $table): void {
             $table->timestamp('invoicing_push_pending_at')->nullable()->after('xero_billable_link_id');
+            // Changes with every edit, so finishing an older push can't be taken for finishing the latest one.
+            $table->uuid('invoicing_push_token')->nullable()->after('invoicing_push_pending_at');
         });
     }
 
     public function down(): void
     {
         Schema::table('line_reviews', function (Blueprint $table): void {
-            $table->dropColumn('invoicing_push_pending_at');
+            $table->dropColumn(['invoicing_push_pending_at', 'invoicing_push_token']);
         });
     }
 };
