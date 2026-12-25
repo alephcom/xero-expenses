@@ -6,10 +6,14 @@ use App\Enums\LineReviewPush;
 use App\Models\Concerns\BelongsToOrganisation;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Facades\DB;
 
 class LineReview extends Model
 {
     use BelongsToOrganisation;
+
+    /** Longer than a push can wait and retry, so a push that was lost doesn't shut out syncs for good. */
+    public const PUSH_PENDING_MINUTES = 60;
 
     protected $fillable = [
         'organisation_id',
@@ -20,6 +24,7 @@ class LineReview extends Model
         'needs_invoicing',
         'selected_contact_id',
         'xero_billable_link_id',
+        'invoicing_push_pending_at',
         'notes',
         'xero_last_pushed_notes',
         'xero_push_error',
@@ -34,8 +39,31 @@ class LineReview extends Model
             'is_reviewed' => 'boolean',
             'needs_invoicing' => 'boolean',
             'reviewed_at' => 'datetime',
+            'invoicing_push_pending_at' => 'datetime',
             'xero_push_error_part' => LineReviewPush::class,
         ];
+    }
+
+    /**
+     * Xero now has these invoicing details, or refused them, so syncs may update the line again. Does nothing
+     * if they changed since: that change has its own push.
+     *
+     * @return bool whether they were unchanged
+     */
+    public function finishInvoicingPush(): bool
+    {
+        return DB::transaction(function (): bool {
+            $current = static::withoutGlobalScopes()->lockForUpdate()->find($this->id);
+            if ($current === null
+                || $current->needs_invoicing !== $this->needs_invoicing
+                || $current->selected_contact_id !== $this->selected_contact_id) {
+                return false;
+            }
+
+            $current->forceFill(['invoicing_push_pending_at' => null])->saveQuietly();
+
+            return true;
+        });
     }
 
     public function organisation(): BelongsTo

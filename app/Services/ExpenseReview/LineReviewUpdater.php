@@ -115,6 +115,9 @@ class LineReviewUpdater
             $changes['xero_billable_link_id'] = null;
         }
 
+        // Until it is sent, a sync would put back what Xero still has.
+        $changes['invoicing_push_pending_at'] = now();
+
         foreach ($lines as $line) {
             if ($this->isInvoicedInXero($organisation, $line)) {
                 $skipped[] = $line;

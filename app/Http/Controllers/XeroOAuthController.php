@@ -145,10 +145,14 @@ class XeroOAuthController extends Controller
      */
     private function retryReauthFailedPushes(Organisation $org): void
     {
-        LineReview::withoutGlobalScopes()
+        $failed = LineReview::withoutGlobalScopes()
             ->where('organisation_id', $org->id)
-            ->where('xero_push_error', XeroReauthorizationRequiredException::MESSAGE)
-            ->get()
+            ->where('xero_push_error', XeroReauthorizationRequiredException::MESSAGE);
+
+        // Reconnecting may have taken a while. Keep syncs off these changes until the retry has sent them.
+        (clone $failed)->whereNotNull('invoicing_push_pending_at')->update(['invoicing_push_pending_at' => now()]);
+
+        $failed->get()
             // Pushes share one per-organisation lock and each holds it for a few seconds, so stagger them
             // rather than queueing them all behind each other.
             ->each(fn (LineReview $r, int $i) => PushLineReviewToXeroJob::dispatch(

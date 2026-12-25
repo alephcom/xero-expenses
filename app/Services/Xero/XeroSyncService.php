@@ -515,15 +515,9 @@ class XeroSyncService
         DB::transaction(function () use ($organisation, $pushed): void {
             $this->lockLineReviews($organisation);
 
-            // Changed again while it was being sent: that change has its own push, which must still see it.
-            $current = LineReview::withoutGlobalScopes()->find($pushed->id);
-            if ($current === null
-                || $current->needs_invoicing !== $pushed->needs_invoicing
-                || $current->selected_contact_id !== $pushed->selected_contact_id) {
-                return;
+            if ($pushed->finishInvoicingPush()) {
+                $this->reconcileLineReviews($organisation, $pushed);
             }
-
-            $this->reconcileLineReviews($organisation, $pushed);
         });
     }
 
@@ -589,7 +583,8 @@ class XeroSyncService
 
     /**
      * Set needs_invoicing (and invoice-to contact) from Xero billable links.
-     * Open links (no target invoice): needs_invoicing true when a customer contact is set.
+     * Open links (no target invoice): needs_invoicing true when a customer contact is set, unless the line has
+     * an invoicing change still waiting to be sent to Xero.
      * Allocated links (TargetTransactionID present): needs_invoicing false; contact from link when present.
      * On duplicate key, only needs_invoicing, selected_contact_id, and updated_at are updated so existing
      * notes, is_reviewed, and reviewed_at (when a person last edited the line) are preserved.
@@ -629,6 +624,8 @@ class XeroSyncService
             ->where('line_reviews.organisation_id', $organisation->id)
             ->when($only !== null, fn ($q) => $q->whereKey($only->id))
             ->whereNotNull('line_reviews.xero_billable_link_id')
+            ->where(fn ($q) => $q->whereNull('line_reviews.invoicing_push_pending_at')
+                ->orWhere('line_reviews.invoicing_push_pending_at', '<', now()->subMinutes(LineReview::PUSH_PENDING_MINUTES)))
             ->whereNotExists(function ($query): void {
                 $query->selectRaw('1')
                     ->from('linked_transaction_lines as ltl')
@@ -657,6 +654,13 @@ class XeroSyncService
                 ->where('el.line_item_id', $only->line_item_id))
             ->whereNotNull('ltl.contact_id')
             ->whereNull('ltl.target_transaction_id')
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')
+                ->from('line_reviews as lr')
+                ->whereColumn('lr.organisation_id', 'el.organisation_id')
+                ->whereColumn('lr.source_kind', 'el.source_kind')
+                ->whereColumn('lr.parent_transaction_id', 'el.parent_transaction_id')
+                ->whereColumn('lr.line_item_id', 'el.line_item_id')
+                ->where('lr.invoicing_push_pending_at', '>=', now()->subMinutes(LineReview::PUSH_PENDING_MINUTES)))
             ->select([
                 'el.organisation_id',
                 'el.source_kind',

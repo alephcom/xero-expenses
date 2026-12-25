@@ -27,7 +27,7 @@ class AssistantConnectionLock
         // rejecting the rest to Passport.
         $clientIds = array_values(array_filter(
             $clientIds,
-            fn (string $id): bool => preg_match('/^[0-9a-f]{32}$/i', str_replace(['{', '}', '-'], '', $id)) === 1,
+            fn (string $id): bool => preg_match('/^(\{)?(?:[0-9a-f]{4}-?){7}[0-9a-f]{4}(?(1)\})\z/i', $id) === 1,
         ));
 
         return DB::transaction(function () use ($clientIds, $callback): mixed {

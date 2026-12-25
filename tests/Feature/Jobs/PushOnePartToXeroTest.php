@@ -7,11 +7,15 @@ use App\Exceptions\XeroReauthorizationRequiredException;
 use App\Jobs\PushLineReviewToXeroJob;
 use App\Models\LineReview;
 use App\Models\Organisation;
+use App\Models\User;
+use App\Services\ExpenseReview\LineReviewUpdater;
 use App\Services\Xero\XeroApiClient;
 use App\Services\Xero\XeroLineReviewWritebackService;
 use App\Services\Xero\XeroSyncService;
+use App\Support\ExpenseLineKey;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Mockery;
 use Tests\TestCase;
@@ -40,7 +44,7 @@ class PushOnePartToXeroTest extends TestCase
         $writeback = Mockery::mock(XeroLineReviewWritebackService::class);
         $expectation = $writeback->shouldReceive('push')->once()->withArgs(fn ($org, $review, $part): bool => $part === $only);
         if ($error !== null) {
-            $expectation->andThrow(new \RuntimeException($error));
+            $expectation->andThrow($error === XeroReauthorizationRequiredException::class ? new $error : new \RuntimeException($error));
         }
 
         (new PushLineReviewToXeroJob(
@@ -118,6 +122,59 @@ class PushOnePartToXeroTest extends TestCase
         });
 
         $this->assertFalse($this->review->refresh()->needs_invoicing);
+    }
+
+    public function test_a_full_sync_leaves_unsent_changes_alone_until_they_are_sent(): void
+    {
+        $contact = (string) Str::uuid();
+        $this->addLine($this->review->line_item_id);
+        $link = $this->link($this->review, $contact);
+        $client = Mockery::mock(XeroApiClient::class);
+        $client->shouldReceive('get')->andReturn(['LinkedTransactions' => [$link]]);
+        $sync = new XeroSyncService($client);
+        $sync->refreshLinksAfterPush($this->organisation, $this->review);
+        $this->assertTrue($this->review->refresh()->needs_invoicing);
+
+        // Someone unticks it, and a sync runs before that is sent.
+        Queue::fake();
+        app(LineReviewUpdater::class)->updateInvoicing($this->organisation, User::factory()->create(), [
+            new ExpenseLineKey('spend', $this->review->parent_transaction_id, $this->review->line_item_id),
+        ], ['needs_invoicing' => false]);
+        $sync->reconcileLineReviewInvoiceFlagsFromLinkedTransactions($this->organisation);
+        $this->assertFalse($this->review->refresh()->needs_invoicing);
+
+        // Xero refuses it, so the line shows what Xero has again.
+        $this->push(LineReviewPush::Note, 'Note refused');
+        $this->assertNotNull($this->review->invoicing_push_pending_at);
+        $this->push(LineReviewPush::Invoicing, 'Link refused');
+        $this->assertNull($this->review->invoicing_push_pending_at);
+        $sync->reconcileLineReviewInvoiceFlagsFromLinkedTransactions($this->organisation);
+        $this->assertTrue($this->review->refresh()->needs_invoicing);
+    }
+
+    public function test_a_change_whose_push_was_lost_does_not_shut_out_syncs_for_good(): void
+    {
+        $contact = (string) Str::uuid();
+        $this->addLine($this->review->line_item_id);
+        $client = Mockery::mock(XeroApiClient::class);
+        $client->shouldReceive('get')->andReturn(['LinkedTransactions' => [$this->link($this->review, $contact)]]);
+        $sync = new XeroSyncService($client);
+        $sync->refreshLinksAfterPush($this->organisation, $this->review);
+        $this->review->update(['needs_invoicing' => false, 'invoicing_push_pending_at' => now()]);
+
+        $this->travel(LineReview::PUSH_PENDING_MINUTES + 1)->minutes();
+        $sync->reconcileLineReviewInvoiceFlagsFromLinkedTransactions($this->organisation);
+
+        $this->assertTrue($this->review->refresh()->needs_invoicing);
+    }
+
+    public function test_changes_blocked_by_an_expired_connection_stay_protected(): void
+    {
+        $this->review->update(['invoicing_push_pending_at' => now()]);
+        $this->push(LineReviewPush::Invoicing, XeroReauthorizationRequiredException::class);
+
+        $this->assertSame(XeroReauthorizationRequiredException::MESSAGE, $this->review->xero_push_error);
+        $this->assertNotNull($this->review->invoicing_push_pending_at);
     }
 
     /**

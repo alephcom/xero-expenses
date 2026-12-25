@@ -131,6 +131,9 @@ class PushLineReviewToXeroJob implements ShouldQueue
                 'line_item_id' => $this->lineItemId,
                 'exception' => $e,
             ]);
+            if ($this->only !== LineReviewPush::Note) {
+                $review->finishInvoicingPush();
+            }
             $this->recordError($review, Str::limit($e->getMessage(), 2000));
         }
     }

@@ -239,7 +239,7 @@ class McpOAuthTest extends TestCase
         $forms = [$id, '{'.$id.'}', str_replace('-', '', $id)];
         DB::enableQueryLog();
 
-        AssistantConnectionLock::hold([...$forms, 'another-client', ''], fn (): null => null);
+        AssistantConnectionLock::hold([...$forms, 'another-client', '', '{'.$id, $id."\n", 'a-'.str_repeat('b', 31)], fn (): null => null);
 
         $this->assertSame($forms, DB::getQueryLog()[0]['bindings']);
     }
