@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Http\Middleware\HoldAssistantConnectionLock;
 use App\Models\User;
 use App\Support\OrganisationContext;
 use App\Support\QueueJobLog;
@@ -20,6 +21,8 @@ class AppServiceProvider extends ServiceProvider
     {
         // Assistants only use the authorization code flow; no other grant or route is needed.
         Passport::$deviceCodeGrantEnabled = false;
+
+        config(['passport.middleware' => [HoldAssistantConnectionLock::class]]);
 
         if (! config('mcp.enabled')) {
             Passport::ignoreRoutes();

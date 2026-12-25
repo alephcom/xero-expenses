@@ -2,6 +2,7 @@
 
 namespace App\Services\ExpenseReview;
 
+use App\Enums\LineReviewPush;
 use App\Jobs\PushLineReviewToXeroJob;
 use App\Models\ExpenseLine;
 use App\Models\LineReview;
@@ -10,6 +11,8 @@ use App\Models\Organisation;
 use App\Models\User;
 use App\Models\XeroContact;
 use App\Support\ExpenseLineKey;
+use Closure;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Every change a person makes to a line review, from the web page or an AI assistant, goes through here.
@@ -22,6 +25,24 @@ class LineReviewUpdater
     public const MAX_NOTES_LENGTH = 4096;
 
     public const MAX_LINES = 100;
+
+    /**
+     * Run the callback in a transaction that no other line review change in the organisation can overlap, so
+     * what it reads still holds when it writes. Every change below takes the same lock.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $callback
+     * @return T
+     */
+    public function exclusively(Organisation $organisation, Closure $callback): mixed
+    {
+        return DB::transaction(function () use ($organisation, $callback): mixed {
+            Organisation::query()->whereKey($organisation->id)->lockForUpdate()->value('id');
+
+            return $callback();
+        });
+    }
 
     /**
      * The given lines that exist in this organisation. Unknown lines are left out.
@@ -57,9 +78,11 @@ class LineReviewUpdater
      */
     public function setReviewed(Organisation $organisation, User $user, array $lines, bool $value): void
     {
-        foreach ($lines as $line) {
-            $this->save($organisation, $user, $line, ['is_reviewed' => $value]);
-        }
+        $this->exclusively($organisation, function () use ($organisation, $user, $lines, $value): void {
+            foreach ($lines as $line) {
+                $this->save($organisation, $user, $line, ['is_reviewed' => $value]);
+            }
+        });
     }
 
     /**
@@ -68,9 +91,20 @@ class LineReviewUpdater
      *
      * @param  list<ExpenseLineKey>  $lines
      * @param  array{needs_invoicing?: bool, selected_contact_id?: ?string}  $changes  contact ids must pass {@see self::contactExists()} first
+     * @param  ?LineReviewPush  $only  send only this part to Xero, not everything pending on the line
      * @return array{updated: list<ExpenseLineKey>, skipped: list<ExpenseLineKey>}
      */
-    public function updateInvoicing(Organisation $organisation, User $user, array $lines, array $changes): array
+    public function updateInvoicing(Organisation $organisation, User $user, array $lines, array $changes, ?LineReviewPush $only = null): array
+    {
+        return $this->exclusively($organisation, fn (): array => $this->applyInvoicing($organisation, $user, $lines, $changes, $only));
+    }
+
+    /**
+     * @param  list<ExpenseLineKey>  $lines
+     * @param  array{needs_invoicing?: bool, selected_contact_id?: ?string}  $changes
+     * @return array{updated: list<ExpenseLineKey>, skipped: list<ExpenseLineKey>}
+     */
+    private function applyInvoicing(Organisation $organisation, User $user, array $lines, array $changes, ?LineReviewPush $only): array
     {
         $updated = [];
         $skipped = [];
@@ -89,7 +123,7 @@ class LineReviewUpdater
             }
 
             $this->save($organisation, $user, $line, $changes);
-            $this->queuePush($organisation, $line);
+            $this->queuePush($organisation, $line, $only);
             $updated[] = $line;
         }
 
@@ -98,11 +132,15 @@ class LineReviewUpdater
 
     /**
      * Notes are appended to the parent transaction's history in Xero, where they cannot be removed.
+     *
+     * @param  ?LineReviewPush  $only  send only this part to Xero, not everything pending on the line
      */
-    public function setNotes(Organisation $organisation, User $user, ExpenseLineKey $line, string $notes): void
+    public function setNotes(Organisation $organisation, User $user, ExpenseLineKey $line, string $notes, ?LineReviewPush $only = null): void
     {
-        $this->save($organisation, $user, $line, ['notes' => $notes !== '' ? $notes : null]);
-        $this->queuePush($organisation, $line);
+        $this->exclusively($organisation, function () use ($organisation, $user, $line, $notes, $only): void {
+            $this->save($organisation, $user, $line, ['notes' => $notes !== '' ? $notes : null]);
+            $this->queuePush($organisation, $line, $only);
+        });
     }
 
     /**
@@ -146,13 +184,14 @@ class LineReviewUpdater
         );
     }
 
-    private function queuePush(Organisation $organisation, ExpenseLineKey $line): void
+    private function queuePush(Organisation $organisation, ExpenseLineKey $line, ?LineReviewPush $only): void
     {
         PushLineReviewToXeroJob::dispatch(
             $organisation->id,
             $line->sourceKind,
             $line->parentTransactionId,
             $line->lineItemId,
+            only: $only,
         );
     }
 }

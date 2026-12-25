@@ -2,6 +2,7 @@
 
 namespace App\Services\Xero;
 
+use App\Enums\LineReviewPush;
 use App\Models\ExpenseLine;
 use App\Models\LineReview;
 use App\Models\Organisation;
@@ -16,14 +17,18 @@ class XeroLineReviewWritebackService
     ) {}
 
     /**
-     * Push billable-expense link and optional history note for a line review row.
+     * Push billable-expense link and optional history note for a line review row, or only one of them.
      *
      * @throws RequestException
      */
-    public function push(Organisation $organisation, LineReview $review): void
+    public function push(Organisation $organisation, LineReview $review, ?LineReviewPush $only = null): void
     {
-        $this->syncBillableExpense($organisation, $review);
-        $this->syncHistoryNoteIfNeeded($organisation, $review);
+        if ($only !== LineReviewPush::Note) {
+            $this->syncBillableExpense($organisation, $review);
+        }
+        if ($only !== LineReviewPush::Invoicing) {
+            $this->syncHistoryNoteIfNeeded($organisation, $review);
+        }
         $this->syncService->refreshLinkedTransactionsForSource($organisation, $review->parent_transaction_id);
     }
 

@@ -140,7 +140,6 @@ class XeroOAuthController extends Controller
         return redirect()->route('dashboard')->with('status', __('Xero organisations connected.'));
     }
 
-
     /**
      * Write-backs that failed only because the connection had expired are retried once it is restored.
      */
@@ -153,7 +152,7 @@ class XeroOAuthController extends Controller
             // Pushes share one per-organisation lock and each holds it for a few seconds, so stagger them
             // rather than queueing them all behind each other.
             ->each(fn (LineReview $r, int $i) => PushLineReviewToXeroJob::dispatch(
-                $org->id, $r->source_kind, $r->parent_transaction_id, $r->line_item_id,
+                $org->id, $r->source_kind, $r->parent_transaction_id, $r->line_item_id, 0, $r->xero_push_error_part,
             )->delay($i * 6));
     }
 

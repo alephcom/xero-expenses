@@ -107,6 +107,7 @@
                         await work();
                     } catch (error) {
                         say(error.message);
+                        el('reviewed').value = filters.reviewed ?? 'all';
                     } finally {
                         busy = false;
                         updateControls();
@@ -123,6 +124,7 @@
                     }
                     filters = next;
                     data = loaded;
+                    say('');
                     render();
                 };
 

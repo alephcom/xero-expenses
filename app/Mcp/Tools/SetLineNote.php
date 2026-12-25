@@ -2,6 +2,7 @@
 
 namespace App\Mcp\Tools;
 
+use App\Enums\LineReviewPush;
 use App\Mcp\Support\ExpenseLinePresenter;
 use App\Models\Organisation;
 use App\Models\User;
@@ -57,7 +58,7 @@ class SetLineNote extends XeroWriteTool
             throw ValidationException::withMessages(['line_id' => 'That line does not exist in this organisation. Search again for its current line_id.']);
         }
 
-        $response = $this->confirmFirst($request, $user, [
+        return $this->previewThenApply($request, $organisation, $user, [
             'organisation' => $organisation->id,
             'line_id' => $line->toString(),
             'note' => $input['note'],
@@ -71,21 +72,17 @@ class SetLineNote extends XeroWriteTool
                 'effect' => 'The note is replaced here and permanently added to the transaction history in Xero.'
                     .(mb_strlen($input['note']) > self::XERO_NOTE_LENGTH ? ' It is too long for Xero, which will only get the beginning.' : ''),
             ];
+        }, function () use ($organisation, $user, $line, $input): ResponseFactory {
+            $this->reviews->setNotes($organisation, $user, $line, $input['note'], LineReviewPush::Note);
+            $this->audit($organisation, $user, __('Note changed on 1 line'), [
+                'line_ids' => [$line->toString()],
+                'note' => $input['note'],
+            ]);
+
+            return Response::structured([
+                'status' => 'queued_for_xero',
+                'message' => 'Saved here and queued to be sent to Xero. get_sync_status lists any that fail.',
+            ]);
         });
-
-        if ($response !== null) {
-            return $response;
-        }
-
-        $this->reviews->setNotes($organisation, $user, $line, $input['note']);
-        $this->audit($organisation, $user, __('Note changed on 1 line'), [
-            'line_ids' => [$line->toString()],
-            'note' => $input['note'],
-        ]);
-
-        return Response::structured([
-            'status' => 'queued_for_xero',
-            'message' => 'Saved here and queued to be sent to Xero. get_sync_status lists any that fail.',
-        ]);
     }
 }

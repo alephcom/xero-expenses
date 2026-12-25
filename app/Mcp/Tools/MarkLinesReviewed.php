@@ -51,15 +51,16 @@ class MarkLinesReviewed extends OrganisationTool
         $reviewed = $request->boolean('reviewed');
         $lines = $this->requestedLines($request, $organisation);
 
-        $this->reviews->setReviewed($organisation, $user, $lines, $reviewed);
-
-        $this->audit($organisation, $user, trans_choice(
-            $reviewed ? ':count line marked as reviewed|:count lines marked as reviewed' : ':count line marked as not reviewed|:count lines marked as not reviewed',
-            count($lines),
-        ), [
-            'line_ids' => array_map(fn (ExpenseLineKey $line): string => $line->toString(), $lines),
-            'reviewed' => $reviewed,
-        ]);
+        $this->reviews->exclusively($organisation, function () use ($organisation, $user, $lines, $reviewed): void {
+            $this->reviews->setReviewed($organisation, $user, $lines, $reviewed);
+            $this->audit($organisation, $user, trans_choice(
+                $reviewed ? ':count line marked as reviewed|:count lines marked as reviewed' : ':count line marked as not reviewed|:count lines marked as not reviewed',
+                count($lines),
+            ), [
+                'line_ids' => array_map(fn (ExpenseLineKey $line): string => $line->toString(), $lines),
+                'reviewed' => $reviewed,
+            ]);
+        });
 
         return Response::structured(['updated' => count($lines), 'reviewed' => $reviewed]);
     }

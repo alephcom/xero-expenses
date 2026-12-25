@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Mcp;
 
+use App\Enums\LineReviewPush;
 use App\Enums\McpAccess;
 use App\Jobs\PushLineReviewToXeroJob;
 use App\Jobs\SyncXeroOrganisationJob;
@@ -343,6 +344,72 @@ class McpToolsTest extends TestCase
 
         $this->assertStringNotContainsString('too long', $short['preview']['effect']);
         $this->assertStringContainsString('too long', $long['preview']['effect']);
+    }
+
+    public function test_a_change_that_cannot_be_recorded_is_not_made(): void
+    {
+        $organisation = $this->organisation('Acme', McpAccess::Xero, $this->user);
+        $lineId = $this->line($organisation);
+        McpAuditEntry::creating(fn () => throw new \RuntimeException('Disk full'));
+        $note = ['organisation' => $organisation->public_id, 'line_id' => $lineId, 'note' => 'Hi'];
+        $token = $this->structured(SetLineNote::class, $note)['confirmation_token'];
+
+        foreach ([
+            [MarkLinesReviewed::class, ['organisation' => $organisation->public_id, 'line_ids' => [$lineId], 'reviewed' => true]],
+            [SetLineNote::class, [...$note, 'confirmation_token' => $token]],
+            [RequestSync::class, ['organisation' => $organisation->public_id, ...self::NOVEMBER]],
+        ] as [$tool, $arguments]) {
+            $this->callTool($tool, $arguments)->assertHasErrors();
+        }
+
+        $this->assertSame(0, LineReview::query()->count());
+        $this->assertSame(0, SyncRun::query()->count());
+    }
+
+    public function test_confirming_sends_only_the_part_that_was_previewed(): void
+    {
+        $organisation = $this->organisation('Acme', McpAccess::Xero, $this->user);
+        $lineId = $this->line($organisation);
+        $note = ['organisation' => $organisation->public_id, 'line_id' => $lineId, 'note' => 'Hi'];
+        $invoicing = ['organisation' => $organisation->public_id, 'line_ids' => [$lineId], 'needs_invoicing' => true];
+
+        $this->callTool(SetLineNote::class, [...$note, 'confirmation_token' => $this->structured(SetLineNote::class, $note)['confirmation_token']])->assertOk();
+        $this->callTool(SetInvoicing::class, [...$invoicing, 'confirmation_token' => $this->structured(SetInvoicing::class, $invoicing)['confirmation_token']])->assertOk();
+
+        $this->assertSame(
+            [LineReviewPush::Note, LineReviewPush::Invoicing],
+            Queue::pushed(PushLineReviewToXeroJob::class)->pluck('only')->all(),
+        );
+    }
+
+    public function test_checking_sync_status_leaves_an_overdue_sync_alone(): void
+    {
+        $organisation = $this->organisation('Acme', McpAccess::Read, $this->user);
+        $run = SyncRun::create(['organisation_id' => $organisation->id, 'status' => SyncRun::STATUS_QUEUED, 'started_at' => now()]);
+        $this->travel(SyncRun::STALE_AFTER_MINUTES + 1)->minutes();
+
+        $status = $this->structured(GetSyncStatus::class, ['organisation' => $organisation->public_id]);
+
+        $this->assertSame('not_responding', $status['recent_syncs'][0]['status']);
+        $this->assertSame(SyncRun::STATUS_QUEUED, $run->fresh()->status);
+    }
+
+    public function test_searches_take_wildcards_literally(): void
+    {
+        $organisation = $this->organisation('Acme', McpAccess::Read, $this->user);
+        foreach (['A_c', '50% off', 'Wow!', 'C:\\x'] as $text) {
+            $this->contact($organisation, $text);
+            $this->line($organisation, ['description' => $text]);
+        }
+        $this->contact($organisation, 'Abc');
+        $this->line($organisation, ['description' => 'Abc']);
+
+        foreach (['a_c' => 'A_c', '0% o' => '50% off', 'w!' => 'Wow!', ':\\x' => 'C:\\x'] as $search => $expected) {
+            $contacts = $this->structured(SearchContacts::class, ['organisation' => $organisation->public_id, 'name' => $search]);
+            $lines = $this->structured(SearchExpenseLines::class, ['organisation' => $organisation->public_id, ...self::NOVEMBER, 'search' => $search]);
+            $this->assertSame([$expected], array_column($contacts['contacts'], 'name'));
+            $this->assertSame([$expected], array_column($lines['lines'], 'description'));
+        }
     }
 
     public function test_a_confirmation_expires(): void

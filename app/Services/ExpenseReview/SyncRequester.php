@@ -8,7 +8,9 @@ use App\Models\Organisation;
 use App\Models\SyncRun;
 use App\Models\User;
 use Carbon\Carbon;
+use Closure;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Starts a queued Xero sync, one at a time per organisation. Callers must authorize the user first.
@@ -20,10 +22,11 @@ class SyncRequester
     /**
      * @param  string  $dateFrom  valid Y-m-d date
      * @param  string  $dateTo  valid Y-m-d date
+     * @param  ?Closure(): void  $alongside  saved together with the request, or not at all
      *
      * @throws SyncRequestRefusedException
      */
-    public function request(Organisation $organisation, User $user, string $dateFrom, string $dateTo): SyncRun
+    public function request(Organisation $organisation, User $user, string $dateFrom, string $dateTo, ?Closure $alongside = null): SyncRun
     {
         $this->ensureRangeAllowed($dateFrom, $dateTo);
 
@@ -43,21 +46,27 @@ class SyncRequester
                 throw new SyncRequestRefusedException(__('A sync is already in progress for this organisation.'));
             }
 
-            $run = SyncRun::create([
-                'organisation_id' => $organisation->id,
-                'status' => SyncRun::STATUS_QUEUED,
-                'started_at' => now(),
-                'date_from' => $dateFrom,
-                'date_to' => $dateTo,
-                'meta' => ['step' => 'queued'],
-            ]);
+            return DB::transaction(function () use ($organisation, $user, $dateFrom, $dateTo, $alongside): SyncRun {
+                $run = SyncRun::create([
+                    'organisation_id' => $organisation->id,
+                    'status' => SyncRun::STATUS_QUEUED,
+                    'started_at' => now(),
+                    'date_from' => $dateFrom,
+                    'date_to' => $dateTo,
+                    'meta' => ['step' => 'queued'],
+                ]);
+
+                if ($alongside !== null) {
+                    $alongside();
+                }
+
+                SyncXeroOrganisationJob::dispatch($organisation->id, $dateFrom, $dateTo, $user->id, $run->id);
+
+                return $run;
+            });
         } finally {
             $lock->release();
         }
-
-        SyncXeroOrganisationJob::dispatch($organisation->id, $dateFrom, $dateTo, $user->id, $run->id);
-
-        return $run;
     }
 
     /**

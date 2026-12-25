@@ -7,11 +7,16 @@ use App\Jobs\SyncXeroReviewerAccessJob;
 use App\Livewire\Profile\ConnectedAssistants;
 use App\Models\McpAuditEntry;
 use App\Models\User;
+use App\Support\AssistantConnectionLock;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Laravel\Passport\Events\AccessTokenCreated;
 use Livewire\Livewire;
 use Tests\TestCase;
 
@@ -197,6 +202,28 @@ class McpOAuthTest extends TestCase
         $this->post('/oauth/token', [
             'grant_type' => 'refresh_token', 'client_id' => $tokens['client_id'], 'refresh_token' => $tokens['refresh_token'],
         ])->assertStatus(400);
+    }
+
+    public function test_tokens_are_not_issued_while_an_assistant_is_being_disconnected(): void
+    {
+        $user = User::factory()->create();
+        $tokens = $this->connect($user);
+        $renewal = ['grant_type' => 'refresh_token', 'client_id' => $tokens['client_id'], 'refresh_token' => $tokens['refresh_token']];
+        $key = AssistantConnectionLock::key($tokens['client_id']);
+        Sleep::fake(syncWithCarbon: true);
+
+        // Changing the case of the id must not get around the lock.
+        $lock = Cache::lock($key, 30);
+        $this->assertTrue($lock->get());
+        $this->post('/oauth/token', [...$renewal, 'client_id' => strtoupper($tokens['client_id'])])->assertStatus(503);
+        $lock->release();
+
+        $heldDuringRenewal = false;
+        Event::listen(AccessTokenCreated::class, function () use ($key, &$heldDuringRenewal): void {
+            $heldDuringRenewal = ! Cache::lock($key, 30)->get();
+        });
+        $this->post('/oauth/token', $renewal)->assertOk();
+        $this->assertTrue($heldDuringRenewal);
     }
 
     public function test_one_user_cannot_disconnect_anothers_assistant(): void

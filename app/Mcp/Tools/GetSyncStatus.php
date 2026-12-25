@@ -37,8 +37,6 @@ class GetSyncStatus extends OrganisationTool
 
     protected function run(Request $request, Organisation $organisation, User $user): Response|ResponseFactory
     {
-        SyncRun::failStaleRuns($organisation->id);
-
         $runs = SyncRun::query()->where('organisation_id', $organisation->id)->latest('id')->limit(5)->get();
         $failed = LineReview::query()->where('organisation_id', $organisation->id)->whereNotNull('xero_push_error');
         $connection = $organisation->xeroConnection;
@@ -47,7 +45,8 @@ class GetSyncStatus extends OrganisationTool
             'last_synced_at' => $organisation->last_synced_at?->toIso8601String(),
             'xero_needs_reconnecting' => $connection === null || $connection->needsReauthorization(),
             'recent_syncs' => $runs->map(fn (SyncRun $run): array => [
-                'status' => $run->status,
+                // Only reported: marking it failed would cancel someone's sync from a read-only tool.
+                'status' => $run->isStale() ? 'not_responding' : $run->status,
                 'date_from' => $run->date_from?->toDateString(),
                 'date_to' => $run->date_to?->toDateString(),
                 'started_at' => $run->started_at?->toIso8601String(),

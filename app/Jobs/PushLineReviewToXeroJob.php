@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Enums\LineReviewPush;
 use App\Exceptions\XeroReauthorizationRequiredException;
 use App\Jobs\Middleware\EnsureMinimumDuration;
 use App\Jobs\Middleware\XeroOrganisationLock;
@@ -30,6 +31,9 @@ class PushLineReviewToXeroJob implements ShouldQueue
      */
     public int $reauthRetries = 0;
 
+    /** The only part to send, or null for all of it. Not promoted, for the same reason as above. */
+    public ?LineReviewPush $only = null;
+
     /** Releases while another Xero job holds the organisation lock are fine; a real error is not retried. */
     public int $maxExceptions = 1;
 
@@ -39,7 +43,9 @@ class PushLineReviewToXeroJob implements ShouldQueue
         public string $parentTransactionId,
         public string $lineItemId,
         int $reauthRetries = 0,
+        ?LineReviewPush $only = null,
     ) {
+        $this->only = $only;
         $this->reauthRetries = $reauthRetries;
     }
 
@@ -88,9 +94,8 @@ class PushLineReviewToXeroJob implements ShouldQueue
         }
 
         try {
-            $writeback->push($organisation, $review);
-            $review->refresh();
-            $review->forceFill(['xero_push_error' => null])->saveQuietly();
+            $writeback->push($organisation, $review, $this->only);
+            $this->clearError($review);
         } catch (XeroReauthorizationRequiredException $e) {
             // An admin may have reconnected while this push was in flight with the old token. The
             // reconnect retry already ran, so try again with the restored tokens instead of recording a stale error.
@@ -107,6 +112,7 @@ class PushLineReviewToXeroJob implements ShouldQueue
                     $this->parentTransactionId,
                     $this->lineItemId,
                     $this->reauthRetries + 1,
+                    $this->only,
                 )->delay(10);
 
                 return;
@@ -116,8 +122,7 @@ class PushLineReviewToXeroJob implements ShouldQueue
             Log::warning('Xero line review write-back skipped: reauthorization required', [
                 'organisation_id' => $this->organisationId,
             ]);
-            $review->refresh();
-            $review->forceFill(['xero_push_error' => $e->getMessage()])->saveQuietly();
+            $this->recordError($review, $e->getMessage());
         } catch (\Throwable $e) {
             Log::warning('Xero line review write-back failed', [
                 'organisation_id' => $this->organisationId,
@@ -126,8 +131,26 @@ class PushLineReviewToXeroJob implements ShouldQueue
                 'line_item_id' => $this->lineItemId,
                 'exception' => $e,
             ]);
-            $review->refresh();
-            $review->forceFill(['xero_push_error' => Str::limit($e->getMessage(), 2000)])->saveQuietly();
+            $this->recordError($review, Str::limit($e->getMessage(), 2000));
         }
+    }
+
+    /** Sending one part says nothing about an earlier failure of the other, so that error stays. */
+    private function clearError(LineReview $review): void
+    {
+        $review->refresh();
+        if ($this->only === null || $review->xero_push_error_part === $this->only) {
+            $review->forceFill(['xero_push_error' => null, 'xero_push_error_part' => null])->saveQuietly();
+        }
+    }
+
+    private function recordError(LineReview $review, string $message): void
+    {
+        $review->refresh();
+        $otherPartFailed = $review->xero_push_error !== null && $review->xero_push_error_part !== $this->only;
+        $review->forceFill([
+            'xero_push_error' => $message,
+            'xero_push_error_part' => $otherPartFailed ? null : $this->only,
+        ])->saveQuietly();
     }
 }

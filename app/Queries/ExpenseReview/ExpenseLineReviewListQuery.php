@@ -4,6 +4,7 @@ namespace App\Queries\ExpenseReview;
 
 use App\Models\XeroContact;
 use App\Support\ExpenseLineKey;
+use App\Support\TextSearch;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
@@ -156,16 +157,15 @@ class ExpenseLineReviewListQuery
         }
 
         if ($c->search !== '') {
-            $term = '%'.addcslashes($c->search, '%_\\').'%';
-            $query->where(function ($q) use ($term): void {
-                $q->where('el.description', 'like', $term)
-                    ->orWhere('el.parent_reference', 'like', $term)
-                    ->orWhere('el.account_code', 'like', $term)
-                    ->orWhere('xc_sel.name', 'like', $term)
-                    ->orWhere('xc_link.name', 'like', $term)
-                    ->orWhere('xc_parent.name', 'like', $term)
-                    ->orWhere('xa.name', 'like', $term);
-            });
+            TextSearch::whereContains($query, [
+                'el.description',
+                'el.parent_reference',
+                'el.account_code',
+                'xc_sel.name',
+                'xc_link.name',
+                'xc_parent.name',
+                'xa.name',
+            ], $c->search);
         }
 
         return $query;

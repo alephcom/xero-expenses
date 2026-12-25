@@ -31,7 +31,14 @@ class WriteConfirmation
      */
     public function redeem(User $user, string $tool, array $change, string $token): bool
     {
-        $expected = Cache::pull($this->key($user, $token));
+        $key = $this->key($user, $token);
+
+        // add() is atomic, so of several calls with the same token only one gets past here.
+        if (! Cache::add($key.':used', true, now()->addMinutes(self::TTL_MINUTES))) {
+            return false;
+        }
+
+        $expected = Cache::pull($key);
 
         return is_string($expected) && hash_equals($expected, $this->fingerprint($tool, $change));
     }

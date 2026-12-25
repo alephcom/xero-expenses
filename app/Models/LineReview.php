@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\LineReviewPush;
 use App\Models\Concerns\BelongsToOrganisation;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -22,6 +23,7 @@ class LineReview extends Model
         'notes',
         'xero_last_pushed_notes',
         'xero_push_error',
+        'xero_push_error_part',
         'user_id',
         'reviewed_at',
     ];
@@ -32,6 +34,7 @@ class LineReview extends Model
             'is_reviewed' => 'boolean',
             'needs_invoicing' => 'boolean',
             'reviewed_at' => 'datetime',
+            'xero_push_error_part' => LineReviewPush::class,
         ];
     }
 

@@ -2,6 +2,7 @@
 
 namespace App\Mcp\Tools;
 
+use App\Enums\LineReviewPush;
 use App\Mcp\Support\ExpenseLinePresenter;
 use App\Models\Organisation;
 use App\Models\User;
@@ -64,21 +65,23 @@ class SetInvoicing extends XeroWriteTool
         $lines = $this->requestedLines($request, $organisation);
         $lineIds = array_map(fn (ExpenseLineKey $line): string => $line->toString(), $lines);
 
-        $response = $this->confirmFirst($request, $user, [
+        return $this->previewThenApply($request, $organisation, $user, [
             'organisation' => $organisation->id,
             'line_ids' => $lineIds,
             'needs_invoicing' => $needsInvoicing,
             'contact_id' => $contactId,
-        ], fn (): array => $this->preview($organisation, $lines, $needsInvoicing, $contactId));
+        ], fn (): array => $this->preview($organisation, $lines, $needsInvoicing, $contactId), fn (): ResponseFactory => $this->apply($organisation, $user, $lines, $needsInvoicing, $contactId));
+    }
 
-        if ($response !== null) {
-            return $response;
-        }
-
+    /**
+     * @param  list<ExpenseLineKey>  $lines
+     */
+    private function apply(Organisation $organisation, User $user, array $lines, bool $needsInvoicing, ?string $contactId): ResponseFactory
+    {
         $result = $this->reviews->updateInvoicing($organisation, $user, $lines, [
             'needs_invoicing' => $needsInvoicing,
             ...($contactId !== null ? ['selected_contact_id' => $contactId] : []),
-        ]);
+        ], LineReviewPush::Invoicing);
 
         $updated = array_map(fn (ExpenseLineKey $line): string => $line->toString(), $result['updated']);
         $skipped = array_map(fn (ExpenseLineKey $line): string => $line->toString(), $result['skipped']);

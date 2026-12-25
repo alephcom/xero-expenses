@@ -4,7 +4,10 @@ namespace App\Mcp\Tools;
 
 use App\Enums\McpAccess;
 use App\Mcp\Support\WriteConfirmation;
+use App\Models\Organisation;
 use App\Models\User;
+use App\Services\ExpenseReview\LineReviewUpdater;
+use Closure;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Request;
@@ -33,32 +36,34 @@ abstract class XeroWriteTool extends OrganisationTool
     }
 
     /**
-     * Null once the user's confirmation has been redeemed and the change may go ahead; otherwise the
-     * response to return.
+     * Preview the change, or apply it once the user's confirmation is redeemed. Checking the preview, applying
+     * the change and recording it happen under one lock, so nobody's edit in between can be overwritten.
      *
-     * @param  array<string, mixed>  $change  everything that decides what is written
-     * @param  callable(): array<string, mixed>  $preview
+     * @param  array<string, mixed>  $change  the arguments that decide what is written
+     * @param  Closure(): array<string, mixed>  $preview
+     * @param  Closure(): (Response|ResponseFactory)  $apply
      */
-    protected function confirmFirst(Request $request, User $user, array $change, callable $preview): Response|ResponseFactory|null
+    protected function previewThenApply(Request $request, Organisation $organisation, User $user, array $change, Closure $preview, Closure $apply): Response|ResponseFactory
     {
         $token = $request->validate(['confirmation_token' => ['nullable', 'string']])['confirmation_token'] ?? '';
         $confirmations = app(WriteConfirmation::class);
 
-        // Including the preview means a line someone edits in between has to be previewed again.
-        $preview = $preview();
-        $change['preview'] = $preview;
-
         if ($token !== '') {
-            return $confirmations->redeem($user, $this->name(), $change, $token)
-                ? null
-                : Response::error('Nothing was changed. The confirmation token has expired, was already used, was issued for different arguments, or the lines have changed since the preview. Call again without a token for a new preview.');
+            return app(LineReviewUpdater::class)->exclusively(
+                $organisation,
+                fn (): Response|ResponseFactory => $confirmations->redeem($user, $this->name(), [...$change, 'preview' => $preview()], $token)
+                    ? $apply()
+                    : Response::error('Nothing was changed. The confirmation token has expired, was already used, was issued for different arguments, or the lines have changed since the preview. Call again without a token for a new preview.'),
+            );
         }
+
+        $shown = $preview();
 
         return Response::structured([
             'status' => 'confirmation_required',
             'message' => 'Nothing has changed yet. Show this preview to the user and ask whether to go ahead. If they agree, repeat the call with the same arguments and the confirmation_token.',
-            'preview' => $preview,
-            'confirmation_token' => $confirmations->issue($user, $this->name(), $change),
+            'preview' => $shown,
+            'confirmation_token' => $confirmations->issue($user, $this->name(), [...$change, 'preview' => $shown]),
             'expires_in_minutes' => WriteConfirmation::TTL_MINUTES,
         ]);
     }

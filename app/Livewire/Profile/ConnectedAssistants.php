@@ -3,6 +3,7 @@
 namespace App\Livewire\Profile;
 
 use App\Models\User;
+use App\Support\AssistantConnectionLock;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\View\View;
@@ -32,12 +33,15 @@ class ConnectedAssistants extends Component
     {
         /** @var User $user */
         $user = auth()->user();
-        $tokenIds = $user->tokens()->where('client_id', $clientId)->pluck('id');
 
-        Passport::refreshToken()->newQuery()->whereIn('access_token_id', $tokenIds)->update(['revoked' => true]);
-        Passport::token()->newQuery()->whereKey($tokenIds)->update(['revoked' => true]);
-        // A code approved just before this could still be exchanged for new tokens.
-        Passport::authCode()->newQuery()->where('user_id', $user->id)->where('client_id', $clientId)->update(['revoked' => true]);
+        AssistantConnectionLock::hold($clientId, function () use ($user, $clientId): void {
+            $tokenIds = $user->tokens()->where('client_id', $clientId)->pluck('id');
+
+            Passport::refreshToken()->newQuery()->whereIn('access_token_id', $tokenIds)->update(['revoked' => true]);
+            Passport::token()->newQuery()->whereKey($tokenIds)->update(['revoked' => true]);
+            // A code approved just before this could still be exchanged for new tokens.
+            Passport::authCode()->newQuery()->where('user_id', $user->id)->where('client_id', $clientId)->update(['revoked' => true]);
+        });
     }
 
     /**

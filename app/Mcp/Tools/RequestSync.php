@@ -51,12 +51,15 @@ class RequestSync extends OrganisationTool
         ]);
 
         try {
-            $this->syncs->request($organisation, $user, $input['date_from'], $input['date_to']);
+            $this->syncs->request($organisation, $user, $input['date_from'], $input['date_to'], fn () => $this->audit(
+                $organisation,
+                $user,
+                __('Sync started for :from to :to', ['from' => $input['date_from'], 'to' => $input['date_to']]),
+                $input,
+            ));
         } catch (SyncRequestRefusedException $e) {
             return Response::error($e->getMessage());
         }
-
-        $this->audit($organisation, $user, __('Sync started for :from to :to', ['from' => $input['date_from'], 'to' => $input['date_to']]), $input);
 
         return Response::structured([
             'status' => 'queued',

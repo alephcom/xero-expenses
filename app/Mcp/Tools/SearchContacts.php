@@ -6,6 +6,7 @@ use App\Enums\McpAccess;
 use App\Models\Organisation;
 use App\Models\User;
 use App\Models\XeroContact;
+use App\Support\TextSearch;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
@@ -43,7 +44,7 @@ class SearchContacts extends OrganisationTool
         $contacts = XeroContact::query()
             ->where('organisation_id', $organisation->id)
             ->where('is_archived', false)
-            ->where('name', 'like', '%'.addcslashes($name, '%_\\').'%')
+            ->tap(fn ($query) => TextSearch::whereContains($query, ['name'], $name))
             ->orderBy('name')
             ->limit(self::LIMIT + 1)
             ->get(['xero_contact_id', 'name']);
