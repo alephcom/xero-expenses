@@ -90,6 +90,9 @@ Use `QUEUE_CONNECTION=database` (default in `.env.example`) so sync jobs can run
 - Use a **shared cache store that supports locks** (e.g. `CACHE_STORE=database` or Redis) for every web server and queue worker. Xero token refreshes and the one-Xero-job-per-organisation lock depend on it.
 - Keep the queue's **`retry_after`** above the sync job timeout (900s). The default is 960s; lowering it lets a long sync be picked up by a second worker.
 - Run **`php artisan queue:restart`** after each deploy so workers load the new code.
+- **Document uploads:** set PHP **`upload_max_filesize=30M`** and **`post_max_size=60M`** (files chosen together are sent in one request), and raise the web server's body limit to match (Apache `LimitRequestBody`, nginx `client_max_body_size`). The PHP `fileinfo` extension is required.
+- Uploaded documents are stored in **`storage/app/private/documents`**. Back it up together with the database and `.env`.
+- Run **`php artisan migrate`** after deploying to create the document tables.
 
 ## Optional: seeded test user
 

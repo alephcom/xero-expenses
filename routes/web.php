@@ -2,8 +2,11 @@
 
 use App\Http\Controllers\AccountRequestController;
 use App\Http\Controllers\ContactController;
+use App\Http\Controllers\DocumentFileController;
 use App\Http\Controllers\Xero\XeroCallbackController;
 use App\Http\Controllers\XeroOAuthController;
+use App\Livewire\Org\DocumentInbox;
+use App\Livewire\Org\DocumentReview;
 use App\Livewire\Org\ExpenseLineReview;
 use App\Queries\ExpenseReview\OrganisationExpenseTotalsQuery;
 use Illuminate\Support\Facades\Route;
@@ -49,6 +52,12 @@ Route::middleware(['auth'])->group(function (): void {
     Route::get('/orgs/{organisation}/expenses', ExpenseLineReview::class)
         ->middleware('org.member')
         ->name('orgs.expenses');
+
+    Route::middleware('org.member')->prefix('/orgs/{organisation}/documents')->group(function (): void {
+        Route::get('/', DocumentInbox::class)->name('orgs.documents');
+        Route::get('/{document}', DocumentReview::class)->name('orgs.documents.show');
+        Route::get('/{document}/file', DocumentFileController::class)->name('orgs.documents.file');
+    });
 });
 
 Route::get('/xero/callback', XeroCallbackController::class)

@@ -56,13 +56,22 @@
                                             :stats="$organisationExpenseTotals[$organisation->id] ?? []"
                                         />
                                     </div>
-                                    <a
-                                        href="{{ route('orgs.expenses', $organisation) }}"
-                                        wire:navigate
-                                        class="inline-flex shrink-0 items-center justify-center px-4 py-2 w-full text-center sm:w-auto bg-gray-800 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 transition ease-in-out duration-150"
-                                    >
-                                        {{ __('Review expenses') }}
-                                    </a>
+                                    <div class="flex flex-col gap-2 sm:flex-row">
+                                        <a
+                                            href="{{ route('orgs.expenses', $organisation) }}"
+                                            wire:navigate
+                                            class="inline-flex shrink-0 items-center justify-center px-4 py-2 w-full text-center sm:w-auto bg-gray-800 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 transition ease-in-out duration-150"
+                                        >
+                                            {{ __('Review expenses') }}
+                                        </a>
+                                        <a
+                                            href="{{ route('orgs.documents', $organisation) }}"
+                                            wire:navigate
+                                            class="inline-flex shrink-0 items-center justify-center px-4 py-2 w-full text-center sm:w-auto bg-white border border-gray-300 rounded-md font-semibold text-xs text-gray-700 uppercase tracking-widest hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 transition ease-in-out duration-150"
+                                        >
+                                            {{ __('Documents') }}
+                                        </a>
+                                    </div>
                                 </li>
                             @endforeach
                         </ul>

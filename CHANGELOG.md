@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Receipt and invoice upload:** Each organisation has a Documents page for uploading PDFs and images (up to 25 MB each), stored privately and viewable only by members. The same file is stored once per organisation. Reading the contents and sending to Xero are not built yet.
+
 - **Approve account requests from the dashboard:** Global admins (`users.is_admin`, set with `php artisan users:admin {email}`, `--revoke` to remove) see pending requests in an Account requests card. Approve picks any organisation and a role, and sends the normal invitation email; Decline closes the request. Who handled each request and the decision are recorded.
 
 - **Request an account:** A public `/request-access` form (name, email, optional company and message, with Turnstile and throttling) stores each request in `account_requests` and emails it to `APP_CONTACT_EMAIL`. Repeat requests from the same address while one is pending are ignored. It is linked from the home page and sign-in page. 
