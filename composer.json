@@ -10,6 +10,8 @@
         "firebase/php-jwt": "^7.0",
         "laravel/breeze": "^2.4",
         "laravel/framework": "^13.0",
+        "laravel/mcp": "^1.4",
+        "laravel/passport": "^13.14",
         "laravel/tinker": "^3.0",
         "livewire/livewire": "^3.6.4",
         "livewire/volt": "^1.7.0"

@@ -83,6 +83,14 @@
                     <livewire:dashboard.manage-organisation-team />
                 </div>
             </div>
+
+            @if (config('mcp.enabled') && $organisations->contains(fn ($organisation) => $organisation->pivot->role === 'admin'))
+                <div class="bg-white shadow-sm sm:rounded-lg">
+                    <div class="p-6">
+                        <livewire:dashboard.manage-mcp-access />
+                    </div>
+                </div>
+            @endif
         </div>
     </div>
 </x-app-layout>

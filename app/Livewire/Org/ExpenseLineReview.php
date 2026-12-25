@@ -2,27 +2,24 @@
 
 namespace App\Livewire\Org;
 
-use App\Jobs\PushLineReviewToXeroJob;
-use App\Jobs\SyncXeroOrganisationJob;
+use App\Exceptions\SyncRequestRefusedException;
 use App\Models\ExpenseLine;
-use App\Models\LineReview;
-use App\Models\LinkedTransactionLine;
 use App\Models\Organisation;
 use App\Models\SyncRun;
 use App\Queries\ExpenseReview\ExpenseLineReviewListCriteria;
 use App\Queries\ExpenseReview\ExpenseLineReviewListQuery;
 use App\Queries\ExpenseReview\OrganisationExpenseTotalsQuery;
+use App\Services\ExpenseReview\LineReviewUpdater;
+use App\Services\ExpenseReview\SyncRequester;
 use App\Services\Xero\XeroWebTransactionUrl;
+use App\Support\ExpenseLineKey;
 use App\Support\ExpenseReviewDatePresets;
 use App\Support\OrganisationContext;
-use Carbon\Carbon;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\Validator;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Renderless;
@@ -36,9 +33,9 @@ class ExpenseLineReview extends Component
     use AuthorizesRequests;
     use WithPagination;
 
-    public const MAX_NOTES_LENGTH = 4096;
+    public const MAX_NOTES_LENGTH = LineReviewUpdater::MAX_NOTES_LENGTH;
 
-    public const MAX_SYNC_RANGE_DAYS = 366;
+    public const MAX_SYNC_RANGE_DAYS = SyncRequester::MAX_RANGE_DAYS;
 
     public Organisation $organisation;
 
@@ -476,63 +473,23 @@ class ExpenseLineReview extends Component
         return in_array($key, $this->expandedLineKeys, true);
     }
 
-    public function requestSync(): void
+    public function requestSync(SyncRequester $syncs): void
     {
         $this->authorize('sync', $this->organisation);
 
-        if (! $this->isValidDateString($this->dateFrom)
-            || ! $this->isValidDateString($this->dateTo)
-            || $this->dateFrom > $this->dateTo) {
+        if (! $this->isValidDateString($this->dateFrom) || ! $this->isValidDateString($this->dateTo)) {
             session()->flash('sync_status_warning', __('Choose a valid date range before syncing.'));
 
             return;
         }
 
-        if (Carbon::parse($this->dateFrom)->diffInDays(Carbon::parse($this->dateTo)) > self::MAX_SYNC_RANGE_DAYS) {
-            session()->flash('sync_status_warning', __('Sync up to :days days at a time.', ['days' => self::MAX_SYNC_RANGE_DAYS]));
-
-            return;
-        }
-
-        // Hold a short lock so a double-click can't pass the in-progress check twice.
-        $lock = Cache::lock('sync-request:'.$this->organisation->id, 10);
-        if (! $lock->get()) {
-            session()->flash('sync_status_warning', __('A sync is already in progress for this organisation.'));
-
-            return;
-        }
-
         try {
-            SyncRun::failStaleRuns($this->organisation->id);
+            $run = $syncs->request($this->organisation, auth()->user(), $this->dateFrom, $this->dateTo);
+        } catch (SyncRequestRefusedException $e) {
+            session()->flash('sync_status_warning', $e->getMessage());
 
-            if (SyncRun::withoutGlobalScopes()
-                ->where('organisation_id', $this->organisation->id)
-                ->whereIn('status', [SyncRun::STATUS_QUEUED, SyncRun::STATUS_RUNNING])
-                ->exists()) {
-                session()->flash('sync_status_warning', __('A sync is already in progress for this organisation.'));
-
-                return;
-            }
-
-            $run = SyncRun::create([
-                'organisation_id' => $this->organisation->id,
-                'status' => SyncRun::STATUS_QUEUED,
-                'started_at' => now(),
-                'date_from' => $this->dateFrom,
-                'date_to' => $this->dateTo,
-                'meta' => ['step' => 'queued'],
-            ]);
-        } finally {
-            $lock->release();
+            return;
         }
-
-        SyncXeroOrganisationJob::dispatch(
-            $this->organisation->id,
-            $this->dateFrom,
-            $this->dateTo,
-            (int) auth()->id(),
-            $run->id,
-        );
 
         $this->activeSyncRunId = $run->id;
         session()->flash('status', __('Sync started. This page will refresh when it finishes.'));
@@ -588,60 +545,25 @@ class ExpenseLineReview extends Component
     {
         $this->authorize('updateReviews', $this->organisation);
 
-        $this->validateExpenseLineExistsForReview($sourceKind, $parentTransactionId, $lineItemId);
+        $line = $this->validatedLine($sourceKind, $parentTransactionId, $lineItemId);
 
-        if ($this->billableExpenseLinkIsAllocatedInXeroMirror($parentTransactionId, $lineItemId)) {
-            session()->flash('billable_expense_locked', __('This line is already invoiced in Xero. Billable link settings cannot be changed here.'));
-
-            return;
-        }
-
-        LineReview::withoutGlobalScopes()->updateOrCreate(
-            [
-                'organisation_id' => $this->organisation->id,
-                'source_kind' => $sourceKind,
-                'parent_transaction_id' => $parentTransactionId,
-                'line_item_id' => $lineItemId,
-            ],
-            [
-                'needs_invoicing' => $value,
-                // Ticking starts a new link request; forget any link recorded from Xero so a sync
-                // that runs before the push doesn't treat the missing link as removed in Xero.
-                ...($value ? ['xero_billable_link_id' => null] : []),
-                'user_id' => auth()->id(),
-                'reviewed_at' => now(),
-            ]
-        );
-
-        $this->queueXeroWriteback($sourceKind, $parentTransactionId, $lineItemId);
+        $this->updateInvoicing($line, ['needs_invoicing' => $value]);
     }
 
     public function toggleReviewed(string $sourceKind, string $parentTransactionId, string $lineItemId, bool $value): void
     {
         $this->authorize('updateReviews', $this->organisation);
 
-        $this->validateExpenseLineExistsForReview($sourceKind, $parentTransactionId, $lineItemId);
+        $line = $this->validatedLine($sourceKind, $parentTransactionId, $lineItemId);
 
-        LineReview::withoutGlobalScopes()->updateOrCreate(
-            [
-                'organisation_id' => $this->organisation->id,
-                'source_kind' => $sourceKind,
-                'parent_transaction_id' => $parentTransactionId,
-                'line_item_id' => $lineItemId,
-            ],
-            [
-                'is_reviewed' => $value,
-                'user_id' => auth()->id(),
-                'reviewed_at' => now(),
-            ]
-        );
+        $this->reviews()->setReviewed($this->organisation, auth()->user(), [$line], $value);
     }
 
     public function updateSelectedContact(string $sourceKind, string $parentTransactionId, string $lineItemId, ?string $contactId): void
     {
         $this->authorize('updateReviews', $this->organisation);
 
-        $this->validateExpenseLineExistsForReview($sourceKind, $parentTransactionId, $lineItemId);
+        $line = $this->validatedLine($sourceKind, $parentTransactionId, $lineItemId);
 
         $contactId = $contactId !== null && $contactId !== '' ? $contactId : null;
 
@@ -658,55 +580,22 @@ class ExpenseLineReview extends Component
             )->validate();
         }
 
-        if ($this->billableExpenseLinkIsAllocatedInXeroMirror($parentTransactionId, $lineItemId)) {
-            session()->flash('billable_expense_locked', __('This line is already invoiced in Xero. Billable link settings cannot be changed here.'));
-
-            return;
-        }
-
-        LineReview::withoutGlobalScopes()->updateOrCreate(
-            [
-                'organisation_id' => $this->organisation->id,
-                'source_kind' => $sourceKind,
-                'parent_transaction_id' => $parentTransactionId,
-                'line_item_id' => $lineItemId,
-            ],
-            [
-                'selected_contact_id' => $contactId,
-                'user_id' => auth()->id(),
-                'reviewed_at' => now(),
-            ]
-        );
-
-        $this->queueXeroWriteback($sourceKind, $parentTransactionId, $lineItemId);
+        $this->updateInvoicing($line, ['selected_contact_id' => $contactId]);
     }
 
     public function updateNotes(string $sourceKind, string $parentTransactionId, string $lineItemId, string $notes): void
     {
         $this->authorize('updateReviews', $this->organisation);
 
-        $this->validateExpenseLineExistsForReview($sourceKind, $parentTransactionId, $lineItemId);
+        $line = $this->validatedLine($sourceKind, $parentTransactionId, $lineItemId);
 
         Validator::make(
             ['notes' => $notes],
             ['notes' => ['string', 'max:'.self::MAX_NOTES_LENGTH]],
         )->validate();
 
-        LineReview::withoutGlobalScopes()->updateOrCreate(
-            [
-                'organisation_id' => $this->organisation->id,
-                'source_kind' => $sourceKind,
-                'parent_transaction_id' => $parentTransactionId,
-                'line_item_id' => $lineItemId,
-            ],
-            [
-                'notes' => $notes !== '' ? $notes : null,
-                'user_id' => auth()->id(),
-                'reviewed_at' => now(),
-            ]
-        );
-
-        $this->queueXeroWriteback($sourceKind, $parentTransactionId, $lineItemId);
+        $this->reviews()->setNotes($this->organisation, auth()->user(), $line, $notes);
+        session()->flash('status', __('Your changes will be sent to Xero shortly.'));
     }
 
     public function clearSelection(): void
@@ -719,21 +608,7 @@ class ExpenseLineReview extends Component
         $this->authorize('updateReviews', $this->organisation);
 
         $lines = $this->resolveSelectedLines();
-        foreach ($lines as [$kind, $parent, $line]) {
-            LineReview::withoutGlobalScopes()->updateOrCreate(
-                [
-                    'organisation_id' => $this->organisation->id,
-                    'source_kind' => $kind,
-                    'parent_transaction_id' => $parent,
-                    'line_item_id' => $line,
-                ],
-                [
-                    'is_reviewed' => $value,
-                    'user_id' => auth()->id(),
-                    'reviewed_at' => now(),
-                ]
-            );
-        }
+        $this->reviews()->setReviewed($this->organisation, auth()->user(), $lines, $value);
 
         $this->selected = [];
         session()->flash('status', trans_choice(
@@ -746,33 +621,14 @@ class ExpenseLineReview extends Component
     {
         $this->authorize('updateReviews', $this->organisation);
 
-        $updated = 0;
-        $skipped = 0;
-        foreach ($this->resolveSelectedLines() as [$kind, $parent, $line]) {
-            if ($this->billableExpenseLinkIsAllocatedInXeroMirror($parent, $line)) {
-                $skipped++;
-
-                continue;
-            }
-
-            LineReview::withoutGlobalScopes()->updateOrCreate(
-                [
-                    'organisation_id' => $this->organisation->id,
-                    'source_kind' => $kind,
-                    'parent_transaction_id' => $parent,
-                    'line_item_id' => $line,
-                ],
-                [
-                    'needs_invoicing' => $value,
-                    ...($value ? ['xero_billable_link_id' => null] : []),
-                    'user_id' => auth()->id(),
-                    'reviewed_at' => now(),
-                ]
-            );
-
-            PushLineReviewToXeroJob::dispatch($this->organisation->id, $kind, $parent, $line);
-            $updated++;
-        }
+        $result = $this->reviews()->updateInvoicing(
+            $this->organisation,
+            auth()->user(),
+            $this->resolveSelectedLines(),
+            ['needs_invoicing' => $value],
+        );
+        $updated = count($result['updated']);
+        $skipped = count($result['skipped']);
 
         $this->selected = [];
         if ($updated > 0) {
@@ -786,63 +642,40 @@ class ExpenseLineReview extends Component
     /**
      * Selected keys that are well-formed and exist in this organisation (capped to the page size).
      *
-     * @return list<array{0: string, 1: string, 2: string}>
+     * @return list<ExpenseLineKey>
      */
     private function resolveSelectedLines(): array
     {
-        $candidates = [];
-        foreach (array_slice(array_unique(array_filter($this->selected, 'is_string')), 0, 100) as $key) {
-            $parts = explode('|', $key);
-            if (count($parts) !== 3
-                || ! in_array($parts[0], [ExpenseLine::SOURCE_SPEND, ExpenseLine::SOURCE_BILL], true)
-                || ! Str::isUuid($parts[1])
-                || ! Str::isUuid($parts[2])) {
-                continue;
-            }
-            $candidates[] = $parts;
-        }
+        $keys = array_slice(array_unique(array_filter($this->selected, 'is_string')), 0, LineReviewUpdater::MAX_LINES);
 
-        if ($candidates === []) {
-            return [];
-        }
-
-        $query = ExpenseLine::withoutGlobalScopes()->where('organisation_id', $this->organisation->id)
-            ->where(function ($q) use ($candidates): void {
-                foreach ($candidates as [$kind, $parent, $line]) {
-                    $q->orWhere(fn ($w) => $w->where('source_kind', $kind)
-                        ->where('parent_transaction_id', $parent)
-                        ->where('line_item_id', $line));
-                }
-            });
-
-        return $query->get(['source_kind', 'parent_transaction_id', 'line_item_id'])
-            ->map(fn ($r): array => [(string) $r->source_kind, (string) $r->parent_transaction_id, (string) $r->line_item_id])
-            ->all();
+        return $this->reviews()->existingLines(
+            $this->organisation,
+            array_values(array_filter(array_map(ExpenseLineKey::parse(...), $keys))),
+        );
     }
 
-    private function queueXeroWriteback(string $sourceKind, string $parentTransactionId, string $lineItemId): void
+    /**
+     * @param  array{needs_invoicing?: bool, selected_contact_id?: ?string}  $changes
+     */
+    private function updateInvoicing(ExpenseLineKey $line, array $changes): void
     {
-        PushLineReviewToXeroJob::dispatch(
-            $this->organisation->id,
-            $sourceKind,
-            $parentTransactionId,
-            $lineItemId,
-        );
+        $result = $this->reviews()->updateInvoicing($this->organisation, auth()->user(), [$line], $changes);
+
+        if ($result['skipped'] !== []) {
+            session()->flash('billable_expense_locked', __('This line is already invoiced in Xero. Billable link settings cannot be changed here.'));
+
+            return;
+        }
 
         session()->flash('status', __('Your changes will be sent to Xero shortly.'));
     }
 
-    private function billableExpenseLinkIsAllocatedInXeroMirror(string $parentTransactionId, string $lineItemId): bool
+    private function reviews(): LineReviewUpdater
     {
-        return LinkedTransactionLine::withoutGlobalScopes()
-            ->where('organisation_id', $this->organisation->id)
-            ->where('source_transaction_id', $parentTransactionId)
-            ->where('source_line_item_id', $lineItemId)
-            ->whereNotNull('target_transaction_id')
-            ->exists();
+        return app(LineReviewUpdater::class);
     }
 
-    private function validateExpenseLineExistsForReview(string $sourceKind, string $parentTransactionId, string $lineItemId): void
+    private function validatedLine(string $sourceKind, string $parentTransactionId, string $lineItemId): ExpenseLineKey
     {
         Validator::make(
             [
@@ -863,6 +696,8 @@ class ExpenseLineReview extends Component
                 ],
             ],
         )->validate();
+
+        return new ExpenseLineKey($sourceKind, $parentTransactionId, $lineItemId);
     }
 
     private function filterCookieName(): string
