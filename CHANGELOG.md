@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Receipts and invoices are read automatically:** With `ANTHROPIC_API_KEY` set, Claude reads each upload (supplier, number, date, currency, GST/HST/PST/QST, total and lines), the app checks the arithmetic and tax details, and the results show beside the document. Failed reads can be retried. HEIC photos are converted for reading and preview. `php artisan documents:evaluate` scores sample receipts. Needs a worker on the `documents` queue.
+
 - **Receipt and invoice upload:** Each organisation has a Documents page for uploading PDFs and images (up to 25 MB each), stored privately and viewable only by members. The same file is stored once per organisation. Reading the contents and sending to Xero are not built yet.
 
 - **AI assistant access (MCP):** With `MCP_ENABLED=true`, members can connect Claude or another assistant to `/mcp` and sign in with OAuth. Tools cover searching lines and contacts, sync status, marking lines reviewed, invoicing flags, notes and starting a sync, plus an interactive review table and two ready-made prompts. Organisation admins choose the access level on the dashboard (Off by default) and see recent assistant changes there. Invoicing and note changes need a preview and a confirmation. Users can disconnect assistants from their profile. Only for use with a Claude Team plan that is set not to train on your data.

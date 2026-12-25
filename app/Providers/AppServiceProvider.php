@@ -2,12 +2,14 @@
 
 namespace App\Providers;
 
+use Anthropic\Client;
 use App\Http\Middleware\HoldAssistantConnectionLock;
 use App\Models\User;
 use App\Services\Documents\DocumentStore;
 use App\Support\OrganisationContext;
 use App\Support\QueueJobLog;
 use Carbon\CarbonInterval;
+use GuzzleHttp\Client as GuzzleClient;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\ServiceProvider;
@@ -20,6 +22,12 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        // A singleton so tests can swap the transport. One retry here; the job handles longer outages.
+        $this->app->singleton(Client::class, fn () => new Client(
+            apiKey: (string) config('services.anthropic.key'),
+            requestOptions: ['maxRetries' => 1, 'transporter' => new GuzzleClient(['timeout' => 120])],
+        ));
+
         // Assistants only use the authorization code flow; no other grant or route is needed.
         Passport::$deviceCodeGrantEnabled = false;
 

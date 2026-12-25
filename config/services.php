@@ -35,6 +35,20 @@ return [
         ],
     ],
 
+    'anthropic' => [
+        'key' => env('ANTHROPIC_API_KEY'),
+        'model' => env('ANTHROPIC_MODEL', 'claude-opus-5-6'),
+        'effort' => env('ANTHROPIC_EFFORT', 'medium'),
+        'queue' => env('DOCUMENTS_QUEUE', 'documents'),
+        'heif_convert' => env('HEIF_CONVERT_PATH', 'heif-convert'),
+        // US dollars per million input and output tokens, for cost estimates only.
+        'prices' => [
+            'claude-opus-5-6' => [4.0, 20.0],
+            'claude-sonnet-5-6' => [2.0, 10.0],
+            'claude-haiku-5-5' => [0.1, 0.5],
+        ],
+    ],
+
     'turnstile' => [
         'site_key' => env('TURNSTILE_SITE_KEY'),
         'secret_key' => env('TURNSTILE_SECRET_KEY'),

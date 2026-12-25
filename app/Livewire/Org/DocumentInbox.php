@@ -5,6 +5,8 @@ namespace App\Livewire\Org;
 use App\Models\Document;
 use App\Models\Organisation;
 use App\Services\Documents\DocumentStore;
+use App\Services\Documents\Extraction\DocumentExtractor;
+use App\Services\Documents\Extraction\QueueExtraction;
 use App\Services\Documents\UnsupportedDocumentException;
 use App\Support\OrganisationContext;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
@@ -76,6 +78,10 @@ class DocumentInbox extends Component
 
             try {
                 $result = $store->storeUpload($this->organisation, $file, auth()->user());
+
+                if (! $result->duplicate) {
+                    app(QueueExtraction::class)($result->document);
+                }
                 $this->results[] = [
                     'name' => $name,
                     'outcome' => $result->duplicate ? 'duplicate' : 'stored',
@@ -96,12 +102,15 @@ class DocumentInbox extends Component
 
     public function render()
     {
+        Document::failStale($this->organisation->id);
+
         return view('livewire.org.document-inbox', [
             'documents' => Document::withoutGlobalScopes()
                 ->where('organisation_id', $this->organisation->id)
-                ->with('uploader')
+                ->with(['uploader', 'latestExtraction'])
                 ->orderByDesc('id')
                 ->paginate(25),
+            'canRead' => DocumentExtractor::isConfigured(),
         ]);
     }
 }
