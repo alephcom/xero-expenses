@@ -4,7 +4,7 @@
     "main": "src/index.js",
     "compatibility_date": "2026-12-01",
     "vars": {
-        "INTAKE_DOMAIN": "in.expensesforxero.com",
+        "INTAKE_DOMAIN": "expensesforxero.com",
         // Change to the app's real address.
         "APP_WEBHOOK_URL": "https://expensesforxero.com/webhooks/inbound-email"
     },

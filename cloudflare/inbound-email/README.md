@@ -7,7 +7,8 @@ A message stays in R2 under `pending/` until the app accepts it, so mail is kept
 ## Before you start
 
 - The intake domain's DNS is on Cloudflare.
-- Check what mail the domain already receives. The steps below use a subdomain (`in.`), which leaves it alone.
+- Intake uses the main domain, so Email Routing takes over **all** of its incoming mail and replaces its MX records. Check what mail it receives now.
+- If the domain already has an SPF record (for sending), keep one record that includes both services.
 - A Workers Paid plan.
 
 ## 1. App
@@ -15,7 +16,7 @@ A message stays in R2 under `pending/` until the app accepts it, so mail is kept
 In the app's `.env`:
 
 ```
-INBOUND_EMAIL_DOMAIN=in.expensesforxero.com
+INBOUND_EMAIL_DOMAIN=expensesforxero.com
 INBOUND_EMAIL_SECRET=   # openssl rand -hex 32
 ```
 
@@ -48,10 +49,11 @@ npx wrangler r2 bucket lifecycle add xero-expenses-mail delivered delivered/ --e
 
 In the Cloudflare dashboard, open the domain's **Email Routing**:
 
-1. Add the subdomain `in` and accept the DNS records it asks for.
-2. Set the catch-all action to **Send to a Worker** and choose `xero-expenses-inbound-email`.
+1. Enable Email Routing for `expensesforxero.com` and accept the DNS records it asks for.
+2. Add a routing rule for every other address you need (for example `info@`), forwarding it to a real mailbox.
+3. Set the catch-all action to **Send to a Worker** and choose `xero-expenses-inbound-email`.
 
-The catch-all covers the whole zone, including mail to the main domain if it also uses Email Routing. The Worker rejects anything that is not an intake address, so add explicit routing rules for any other addresses you need.
+Explicit rules win over the catch-all. The Worker rejects anything else that is not an intake address.
 
 ## 4. Test
 

@@ -129,7 +129,7 @@ A missing Message-ID never counts as a match.
 
 - One per organisation: `{26 random characters}@{intake domain}`, using a catch-all rule that routes to the Worker.
 - Admins can rotate it. The old address is disabled.
-- Domain: `expensesforxero.com`. Proposed intake host: `in.expensesforxero.com`, so any mail already on the main domain is untouched.
+- Domain: `expensesforxero.com`. Intake host: `expensesforxero.com` itself, so other addresses on it need their own routing rules.
 - The domain's DNS must be on Cloudflare **(verify)**.
 
 ### Limits (checked)
