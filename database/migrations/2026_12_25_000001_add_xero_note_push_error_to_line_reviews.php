@@ -1,5 +1,6 @@
 <?php
 
+use App\Exceptions\XeroReauthorizationRequiredException;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -21,7 +22,10 @@ return new class extends Migration
 
     public function down(): void
     {
-        DB::table('line_reviews')->whereNull('xero_push_error')->whereNotNull('xero_note_push_error')
+        // Reconnecting Xero retries the whole line by this message, so it goes before any other error.
+        DB::table('line_reviews')->whereNotNull('xero_note_push_error')
+            ->where(fn ($q) => $q->whereNull('xero_push_error')
+                ->orWhere('xero_note_push_error', XeroReauthorizationRequiredException::MESSAGE))
             ->update(['xero_push_error' => DB::raw('xero_note_push_error')]);
 
         Schema::table('line_reviews', function (Blueprint $table): void {

@@ -25,8 +25,8 @@ use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 #[IsOpenWorld]
 class SetLineNote extends XeroWriteTool
 {
-    /** History entries are cut at 2,000 characters, up to about 90 of which identify the line. */
-    private const XERO_NOTE_LENGTH = 1900;
+    /** History entries are cut at a width of 2,000, up to about 150 of which identifies the line. */
+    private const XERO_NOTE_WIDTH = 1850;
 
     public function __construct(
         private readonly LineReviewUpdater $reviews,
@@ -70,7 +70,7 @@ class SetLineNote extends XeroWriteTool
                 'current_note' => $current['notes'],
                 'new_note' => $input['note'],
                 'effect' => 'The note is replaced here and permanently added to the transaction history in Xero.'
-                    .(mb_strlen($input['note']) > self::XERO_NOTE_LENGTH ? ' It is too long for Xero, which will only get the beginning.' : ''),
+                    .(mb_strwidth($input['note']) > self::XERO_NOTE_WIDTH ? ' It is too long for Xero, which will only get the beginning.' : ''),
             ];
         }, function () use ($organisation, $user, $line, $input): ResponseFactory {
             $this->reviews->setNotes($organisation, $user, $line, $input['note'], LineReviewPush::Note);

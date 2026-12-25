@@ -12,6 +12,7 @@ use App\Models\XeroConnection;
 use App\Services\Xero\XeroLineReviewWritebackService;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -84,19 +85,26 @@ class PushLineReviewToXeroJob implements ShouldQueue
             return;
         }
 
-        $review = $this->review();
+        // Separately, so that one part failing says nothing about the other.
+        foreach (LineReviewPush::parts($this->only) as $part) {
+            $this->push($writeback, $organisation, $part);
+        }
+    }
 
+    private function push(XeroLineReviewWritebackService $writeback, Organisation $organisation, LineReviewPush $part): void
+    {
+        $review = $this->review();
         if ($review === null) {
             return;
         }
 
         try {
-            $writeback->push($organisation, $review, $this->only);
-            $this->clearError($review);
+            $writeback->push($organisation, $review, $part);
+            $this->setError($review, $part, null);
         } catch (XeroReauthorizationRequiredException $e) {
             // An admin may have reconnected while this push was in flight with the old token. The
             // reconnect retry already ran, so try again with the restored tokens instead of recording a stale error.
-            if ($this->retryIfReconnected()) {
+            if ($this->retryIfReconnected($part)) {
                 return;
             }
 
@@ -104,22 +112,23 @@ class PushLineReviewToXeroJob implements ShouldQueue
             Log::warning('Xero line review write-back skipped: reauthorization required', [
                 'organisation_id' => $this->organisationId,
             ]);
-            $this->recordError($review, $e->getMessage());
+            $this->setError($review, $part, $e->getMessage());
 
             // A reconnect between the check above and the error being recorded didn't find it to retry.
-            $this->retryIfReconnected();
+            $this->retryIfReconnected($part);
         } catch (\Throwable $e) {
             Log::warning('Xero line review write-back failed', [
                 'organisation_id' => $this->organisationId,
                 'source_kind' => $this->sourceKind,
                 'parent_transaction_id' => $this->parentTransactionId,
                 'line_item_id' => $this->lineItemId,
+                'part' => $part->value,
                 'exception' => $e,
             ]);
-            if ($this->only !== LineReviewPush::Note) {
+            if ($part === LineReviewPush::Invoicing) {
                 $review->finishInvoicingPush();
             }
-            $this->recordError($review, Str::limit($e->getMessage(), 2000));
+            $this->setError($review, $part, Str::limit($e->getMessage(), 2000));
         }
     }
 
@@ -129,30 +138,39 @@ class PushLineReviewToXeroJob implements ShouldQueue
      */
     public function failed(?\Throwable $e): void
     {
-        $review = $this->review();
-        if ($review === null) {
-            return;
-        }
-
         $writeback = app(XeroLineReviewWritebackService::class);
-        $unsent = array_filter(LineReviewPush::parts($this->only), fn (LineReviewPush $part): bool => match ($part) {
-            LineReviewPush::Invoicing => $review->invoicing_push_pending_at !== null,
-            LineReviewPush::Note => $writeback->hasUnsentNote($review),
+
+        // Locked, so that a push finishing right now can't have its result replaced by this error.
+        DB::transaction(function () use ($writeback): void {
+            $review = $this->review(lock: true);
+            if ($review === null) {
+                return;
+            }
+
+            foreach (LineReviewPush::parts($this->only) as $part) {
+                $unsent = match ($part) {
+                    LineReviewPush::Invoicing => $review->invoicing_push_pending_at !== null,
+                    LineReviewPush::Note => $writeback->hasUnsentNote($review),
+                };
+                if ($unsent) {
+                    $this->setError($review, $part, self::GAVE_UP_MESSAGE);
+                }
+            }
         });
-        $this->setErrors($review, array_values($unsent), self::GAVE_UP_MESSAGE);
     }
 
-    private function review(): ?LineReview
+    private function review(bool $lock = false): ?LineReview
     {
         return LineReview::withoutGlobalScopes()
             ->where('organisation_id', $this->organisationId)
             ->where('source_kind', $this->sourceKind)
             ->where('parent_transaction_id', $this->parentTransactionId)
             ->where('line_item_id', $this->lineItemId)
+            ->when($lock, fn ($q) => $q->lockForUpdate())
             ->first();
     }
 
-    private function retryIfReconnected(): bool
+    private function retryIfReconnected(LineReviewPush $part): bool
     {
         $restored = XeroConnection::withoutGlobalScopes()
             ->where('organisation_id', $this->organisationId)
@@ -170,33 +188,15 @@ class PushLineReviewToXeroJob implements ShouldQueue
             $this->parentTransactionId,
             $this->lineItemId,
             $this->reauthRetries + 1,
-            $this->only,
+            $part,
         )->delay(10);
 
         return true;
     }
 
-    private function clearError(LineReview $review): void
-    {
-        $this->setErrors($review, LineReviewPush::parts($this->only), null);
-    }
-
-    private function recordError(LineReview $review, string $message): void
-    {
-        $this->setErrors($review, LineReviewPush::parts($this->only), $message);
-    }
-
-    /**
-     * Sending one part says nothing about the other, so its error stays.
-     *
-     * @param  list<LineReviewPush>  $parts
-     */
-    private function setErrors(LineReview $review, array $parts, ?string $message): void
+    private function setError(LineReview $review, LineReviewPush $part, ?string $message): void
     {
         $review->refresh();
-        foreach ($parts as $part) {
-            $review->forceFill([$part->errorColumn() => $message]);
-        }
-        $review->saveQuietly();
+        $review->forceFill([$part->errorColumn() => $message])->saveQuietly();
     }
 }

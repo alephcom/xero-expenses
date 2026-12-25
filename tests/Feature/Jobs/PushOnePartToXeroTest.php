@@ -39,12 +39,16 @@ class PushOnePartToXeroTest extends TestCase
         ]);
     }
 
-    private function push(?LineReviewPush $only, ?string $error = null): void
+    /** @param  string|array<string, string>|null  $error  for every part, or by part */
+    private function push(?LineReviewPush $only, string|array|null $error = null): void
     {
         $writeback = Mockery::mock(XeroLineReviewWritebackService::class);
-        $expectation = $writeback->shouldReceive('push')->once()->withArgs(fn ($org, $review, $part): bool => $part === $only);
-        if ($error !== null) {
-            $expectation->andThrow($error === XeroReauthorizationRequiredException::class ? new $error : new \RuntimeException($error));
+        foreach (LineReviewPush::parts($only) as $part) {
+            $expectation = $writeback->shouldReceive('push')->once()->withArgs(fn ($org, $review, $sent): bool => $sent === $part);
+            $message = is_array($error) ? $error[$part->value] ?? null : $error;
+            if ($message !== null) {
+                $expectation->andThrow($message === XeroReauthorizationRequiredException::class ? new $message : new \RuntimeException($message));
+            }
         }
 
         (new PushLineReviewToXeroJob(
@@ -89,6 +93,17 @@ class PushOnePartToXeroTest extends TestCase
         $this->assertSame(['Both refused', 'Both refused'], [$this->review->xero_push_error, $this->review->xero_note_push_error]);
         $this->push(null);
         $this->assertSame([null, null], [$this->review->xero_push_error, $this->review->xero_note_push_error]);
+    }
+
+    public function test_a_full_push_records_the_outcome_of_each_part(): void
+    {
+        $this->review->update(['xero_push_error' => 'Old', 'xero_note_push_error' => 'Old']);
+
+        $this->push(null, ['note' => 'Note refused']);
+        $this->assertSame([null, 'Note refused'], [$this->review->xero_push_error, $this->review->xero_note_push_error]);
+
+        $this->push(null, ['invoicing' => 'Link refused']);
+        $this->assertSame(['Link refused', null], [$this->review->xero_push_error, $this->review->xero_note_push_error]);
     }
 
     public function test_a_push_the_queue_gave_up_on_only_reports_what_was_never_sent(): void

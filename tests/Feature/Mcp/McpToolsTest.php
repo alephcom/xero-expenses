@@ -347,6 +347,9 @@ class McpToolsTest extends TestCase
 
         $short = $this->structured(SetLineNote::class, [...$arguments, 'note' => 'Hi']);
         $long = $this->structured(SetLineNote::class, [...$arguments, 'note' => str_repeat('a', 2000)]);
+        // Fewer characters, but each counts twice towards what Xero is sent.
+        $wide = $this->structured(SetLineNote::class, [...$arguments, 'note' => str_repeat('漢', 1100)]);
+        $this->assertStringContainsString('too long for Xero', $wide['preview']['effect']);
 
         $this->assertStringNotContainsString('too long', $short['preview']['effect']);
         $this->assertStringContainsString('too long', $long['preview']['effect']);

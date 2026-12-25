@@ -125,7 +125,7 @@ Expense data that an assistant reads is sent to the company that runs it. Read X
 - Use a **shared cache store that supports locks** (e.g. `CACHE_STORE=database` or Redis) for every web server and queue worker. Xero token refreshes and the one-Xero-job-per-organisation lock depend on it.
 - Keep the queue's **`retry_after`** above the sync job timeout (900s). The default is 960s; lowering it lets a long sync be picked up by a second worker.
 - The default database queue saves a change and its Xero job together. With Redis, SQS or Beanstalkd the job is sent just after the change is saved, so a crash or queue outage at that moment can leave a change that never reaches Xero. Saving it again sends it.
-- Run **`php artisan queue:restart`** after each deploy so workers load the new code.
+- Run **`php artisan queue:restart`** after each deploy so workers load the new code. If a release has migrations, stop the workers before running `php artisan migrate` and start them afterwards.
 
 ## Optional: seeded test user
 

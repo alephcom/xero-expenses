@@ -81,9 +81,9 @@ class XeroInvalidGrantTest extends TestCase
         $writeback = \Mockery::mock(XeroLineReviewWritebackService::class);
         $writeback->shouldReceive('push')->andThrow(new XeroReauthorizationRequiredException);
 
-        (new PushLineReviewToXeroJob($org->id, 'spend', self::PARENT, self::LINE))->handle($writeback);
+        (new PushLineReviewToXeroJob($org->id, 'spend', self::PARENT, self::LINE, only: LineReviewPush::Note))->handle($writeback);
 
-        $this->assertStringContainsString('reconnect Xero', $review->fresh()->xero_push_error);
+        $this->assertStringContainsString('reconnect Xero', $review->fresh()->xero_note_push_error);
     }
 
     public function test_push_job_retries_instead_of_recording_error_when_connection_was_restored_mid_flight(): void
@@ -103,18 +103,18 @@ class XeroInvalidGrantTest extends TestCase
 
         Queue::fake();
 
-        (new PushLineReviewToXeroJob($org->id, 'spend', self::PARENT, self::LINE))->handle($writeback);
+        (new PushLineReviewToXeroJob($org->id, 'spend', self::PARENT, self::LINE, only: LineReviewPush::Note))->handle($writeback);
 
         // A fresh job gets a fresh retry window; it carries a bounded retry counter.
         Queue::assertPushed(
             PushLineReviewToXeroJob::class,
             fn ($j) => $j->reauthRetries === 1 && $j->delay === 10,
         );
-        $this->assertNull($review->fresh()->xero_push_error);
+        $this->assertNull($review->fresh()->xero_note_push_error);
 
         // After the retry budget is spent the reconnect message is recorded instead of looping.
-        (new PushLineReviewToXeroJob($org->id, 'spend', self::PARENT, self::LINE, 3))->handle($writeback);
-        $this->assertStringContainsString('reconnect Xero', $review->fresh()->xero_push_error);
+        (new PushLineReviewToXeroJob($org->id, 'spend', self::PARENT, self::LINE, 3, LineReviewPush::Note))->handle($writeback);
+        $this->assertStringContainsString('reconnect Xero', $review->fresh()->xero_note_push_error);
     }
 
     public function test_push_job_retries_when_the_connection_is_restored_just_before_its_error_is_recorded(): void
@@ -137,10 +137,10 @@ class XeroInvalidGrantTest extends TestCase
             fn () => XeroConnection::withoutGlobalScopes()->where('organisation_id', $org->id)->update(['reauthorization_required_at' => null]),
         );
 
-        (new PushLineReviewToXeroJob($org->id, 'spend', self::PARENT, self::LINE))->handle($writeback);
+        (new PushLineReviewToXeroJob($org->id, 'spend', self::PARENT, self::LINE, only: LineReviewPush::Note))->handle($writeback);
 
         Queue::assertPushed(PushLineReviewToXeroJob::class, 1);
-        $this->assertStringContainsString('reconnect Xero', $review->fresh()->xero_push_error);
+        $this->assertStringContainsString('reconnect Xero', $review->fresh()->xero_note_push_error);
     }
 
     public function test_push_job_the_queue_gave_up_on_shows_an_error_on_the_line(): void
