@@ -41,6 +41,12 @@ class SyncXeroOrganisationCommand extends Command
             return self::FAILURE;
         }
 
+        if ($organisation->isSuspended()) {
+            $this->components->error('This organisation is suspended.');
+
+            return self::FAILURE;
+        }
+
         if ($this->option('queue')) {
             SyncXeroOrganisationJob::dispatch($organisation->id, $from, $to, $actingUserId);
             $this->components->info('Sync queued.');

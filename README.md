@@ -51,13 +51,29 @@ In the Xero developer portal, register **one** redirect URL used for both OpenID
 |----------|---------|
 | `XERO_CLIENT_ID` / `XERO_CLIENT_SECRET` | Shared by SSO and Connect Xero |
 | `XERO_REDIRECT_URI` | Callback for both flows |
-| `XERO_ALLOW_OPEN_SIGNUP` | Default `false`: blocks self-serve sign-up unless the DB has no users yet or the user has a valid invitation. Set `true` only if you want a public, self-serve app. |
+| `XERO_ALLOW_OPEN_SIGNUP` | Default `false`: blocks self-serve sign-up unless the DB has no users yet or the user has a valid invitation. Set `true` only if you want a public, self-serve app. A global admin can change this under **Admin → Access**, which then takes priority. |
 | `XERO_SSO_SCOPES` | OpenID (default `openid profile email`) |
 | `XERO_SCOPES` | Accounting API scopes. Default `offline_access accounting.invoices accounting.banktransactions accounting.attachments accounting.contacts accounting.settings`. After changing it, an admin must **reconnect Xero** for each organisation; existing connections do not gain new scopes by themselves. `accounting.attachments` is for attaching receipts. |
 
 ### Mail
 
 Invitations are sent from the dashboard. Configure `MAIL_*` in `.env`. For local dev, `MAIL_MAILER=log` writes messages to the log.
+
+### Global admin
+
+Sign in once, then run `php artisan users:admin you@example.com` (`--revoke` to remove). An **Admin** link appears in the navigation:
+
+- **Overview:** customer (Xero organisation) and user counts.
+- **Organisations** and **Users:** search, suspend and restore. Suspending blocks access and background work; nothing is deleted.
+- **Access:** open sign-up, invitations (including new customers) and access requests.
+- **Health:** failed syncs, emails, documents and queue jobs, with retry.
+- **Activity:** what admins have done.
+
+Admins see statuses and errors, not customers' expense data.
+
+### Error tracking
+
+Set `SENTRY_LARAVEL_DSN` to send errors to Sentry. Request bodies, log lines, SQL values and outgoing request details are left out. `SENTRY_DASHBOARD_URL` adds a link on the health page.
 
 ## Running locally
 
@@ -151,7 +167,7 @@ Expense data that an assistant reads is sent to the company that runs it. Read X
 
 - Set **`APP_DEBUG=false`**, **`APP_URL`** to your real HTTPS origin, and **`SESSION_SECURE_COOKIE=true`** behind TLS.
 - If the app sits behind a reverse proxy or load balancer, configure **trusted proxies** so Laravel generates correct HTTPS URLs and secure cookies.
-- Keep **`XERO_ALLOW_OPEN_SIGNUP=false`** unless you intentionally allow anyone to create an account via Xero.
+- Keep open sign-up off (**`XERO_ALLOW_OPEN_SIGNUP=false`**, or **Admin → Access**) unless you intentionally allow anyone to create an account via Xero.
 - Use a **shared cache store that supports locks** (e.g. `CACHE_STORE=database` or Redis) for every web server and queue worker. Xero token refreshes and the one-Xero-job-per-organisation lock depend on it.
 - Keep the queue's **`retry_after`** above the sync job timeout (900s). The default is 960s; lowering it lets a long sync be picked up by a second worker.
 - The default database queue saves a change and its Xero job together. With Redis, SQS or Beanstalkd the job is sent just after the change is saved, so a crash or queue outage at that moment can leave a change that never reaches Xero. Saving it again sends it.

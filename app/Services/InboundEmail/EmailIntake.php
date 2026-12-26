@@ -44,6 +44,13 @@ class EmailIntake
             return;
         }
 
+        // Kept as failed, so it can be retried once the organisation is restored.
+        if ($organisation->isSuspended()) {
+            $this->finish($email, InboundEmail::STATUS_FAILED, __('This organisation is suspended.'));
+
+            return;
+        }
+
         $message = ParsedMessage::parse($raw);
         $from = $message->from();
         $results = $message->firstAuthenticationResults();

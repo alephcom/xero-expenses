@@ -38,7 +38,9 @@
                                         <p class="text-xs text-gray-500">
                                             {{ __('Your role') }}: {{ $organisation->pivot->role === 'admin' ? __('Admin') : __('Reviewer') }}
                                         </p>
-                                        @if ($organisation->xeroConnection?->needsReauthorization())
+                                        @if ($organisation->isSuspended())
+                                            <p class="text-xs text-red-600 mt-1">{{ __('This organisation is suspended. Contact support for help.') }}</p>
+                                        @elseif ($organisation->xeroConnection?->needsReauthorization())
                                             <p class="text-xs text-red-600 mt-1">
                                                 {{ __('The Xero connection has expired. Reconnect Xero to resume syncing.') }}
                                                 @can('manageXeroConnection', $organisation)
@@ -65,6 +67,7 @@
                                             :stats="$organisationExpenseTotals[$organisation->id] ?? []"
                                         />
                                     </div>
+                                    @unless ($organisation->isSuspended())
                                     <div class="flex flex-col gap-2 sm:flex-row">
                                         <a
                                             href="{{ route('orgs.expenses', $organisation) }}"
@@ -81,20 +84,13 @@
                                             {{ __('Receipts') }}
                                         </a>
                                     </div>
+                                    @endunless
                                 </li>
                             @endforeach
                         </ul>
                     @endif
                 </div>
             </div>
-
-            @can('review-account-requests')
-                <div class="bg-white shadow-sm sm:rounded-lg">
-                    <div class="p-6">
-                        <livewire:dashboard.manage-account-requests />
-                    </div>
-                </div>
-            @endcan
 
             <div class="bg-white shadow-sm sm:rounded-lg">
                 <div class="p-6">

@@ -10,6 +10,8 @@ use App\Support\OrganisationContext;
 use App\Support\QueueJobLog;
 use Carbon\CarbonInterval;
 use GuzzleHttp\Client as GuzzleClient;
+use Illuminate\Auth\Events\Login;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\ServiceProvider;
@@ -53,7 +55,15 @@ class AppServiceProvider extends ServiceProvider
 
         Gate::define('connect-xero', fn (User $user): bool => $user->canConnectXero());
 
-        Gate::define('review-account-requests', fn (User $user): bool => (bool) $user->is_admin);
+        Gate::define('admin', fn (User $user): bool => (bool) $user->is_admin && ! $user->isSuspended());
+        Gate::define('review-account-requests', fn (User $user): bool => Gate::forUser($user)->allows('admin'));
+
+        // Also fires when a "remember me" cookie signs someone back in.
+        Event::listen(Login::class, function (Login $event): void {
+            if ($event->user instanceof User) {
+                $event->user->forceFill(['last_login_at' => now()])->saveQuietly();
+            }
+        });
 
         Passport::tokensExpireIn(CarbonInterval::minutes((int) config('mcp.access_token_minutes')));
         Passport::refreshTokensExpireIn(CarbonInterval::days((int) config('mcp.refresh_token_days')));

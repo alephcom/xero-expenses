@@ -52,20 +52,21 @@ class Invitation extends Model
 
     /**
      * Replace any open invitation for this email and organisation with a fresh 7-day one.
+     * Without an organisation, it invites a new customer to connect their own.
      *
      * @return string the plain token to put in the invitation email
      */
-    public static function issue(Organisation $organisation, string $email, string $role, User $invitedBy): string
+    public static function issue(?Organisation $organisation, string $email, string $role, User $invitedBy): string
     {
         static::query()
-            ->where('organisation_id', $organisation->id)
+            ->where('organisation_id', $organisation?->id)
             ->whereRaw('LOWER(email) = ?', [strtolower($email)])
             ->whereNull('accepted_at')
             ->delete();
 
         return static::createWithPlainToken([
             'email' => $email,
-            'organisation_id' => $organisation->id,
+            'organisation_id' => $organisation?->id,
             'role' => $role,
             'invited_by' => $invitedBy->id,
             'expires_at' => now()->addDays(7),
@@ -99,6 +100,12 @@ class Invitation extends Model
      */
     public function acceptFor(User $user): void
     {
+        if ($this->organisation_id === null) {
+            $this->forceFill(['accepted_at' => now()])->save();
+
+            return;
+        }
+
         $role = OrganisationRole::tryFrom($this->role) ?? OrganisationRole::Reviewer;
 
         OrganisationAccessExclusion::withMembershipLock($this->organisation_id, $user->id, function () use ($user, $role): void {

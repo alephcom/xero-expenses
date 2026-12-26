@@ -25,7 +25,7 @@ class ListOrganisations extends Tool
     {
         /** @var User $user */
         $user = $request->user();
-        $organisations = $user->organisations()->with('xeroConnection')->orderBy('name')->get();
+        $organisations = $user->organisations()->whereNull('organisations.suspended_at')->with('xeroConnection')->orderBy('name')->get();
 
         $readable = $organisations->filter(fn (Organisation $o): bool => $o->mcp_access->allows(McpAccess::Read));
         $totalsById = $totals->forOrganisationIds($readable->pluck('id')->all());

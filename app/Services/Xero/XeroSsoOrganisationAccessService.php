@@ -3,8 +3,8 @@
 namespace App\Services\Xero;
 
 use App\Enums\OrganisationMembershipSource;
-use App\Exceptions\XeroReauthorizationRequiredException;
 use App\Enums\OrganisationRole;
+use App\Exceptions\XeroReauthorizationRequiredException;
 use App\Models\Organisation;
 use App\Models\OrganisationAccessExclusion;
 use App\Models\User;
@@ -38,6 +38,10 @@ class XeroSsoOrganisationAccessService
             return;
         }
 
+        if ($user->isSuspended()) {
+            return;
+        }
+
         $emailLower = Str::lower($user->email);
 
         /** @var Collection<int, string> $membershipSources organisation id => pivot source */
@@ -47,7 +51,7 @@ class XeroSsoOrganisationAccessService
         /** @var Collection<int, int> $excludedOrgIds */
         $excludedOrgIds = OrganisationAccessExclusion::query()->where('user_id', $user->id)->pluck('organisation_id');
 
-        foreach (Organisation::query()->whereHas('xeroConnection')->orderBy('id')->cursor() as $organisation) {
+        foreach (Organisation::query()->whereNull('suspended_at')->whereHas('xeroConnection')->orderBy('id')->cursor() as $organisation) {
             $source = $membershipSources->get($organisation->id);
             $isMember = $source !== null;
 

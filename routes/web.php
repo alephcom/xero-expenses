@@ -5,6 +5,7 @@ use App\Http\Controllers\ContactController;
 use App\Http\Controllers\DocumentFileController;
 use App\Http\Controllers\Xero\XeroCallbackController;
 use App\Http\Controllers\XeroOAuthController;
+use App\Livewire\Admin;
 use App\Livewire\Org\DocumentInbox;
 use App\Livewire\Org\ExpenseLineReview;
 use App\Livewire\Org\InboundEmailSettings;
@@ -32,7 +33,7 @@ Route::get('/dashboard', function () {
     $organisations = $user->organisations()->orderBy('name')->get();
     $canConnectXero = $user->canConnectXero();
     $organisationExpenseTotals = app(OrganisationExpenseTotalsQuery::class)
-        ->forOrganisationIds($organisations->pluck('id')->all());
+        ->forOrganisationIds($organisations->whereNull('suspended_at')->pluck('id')->all());
 
     return view('dashboard', [
         'organisations' => $organisations,
@@ -62,6 +63,16 @@ Route::middleware(['auth'])->group(function (): void {
     Route::get('/orgs/{organisation}/email', InboundEmailSettings::class)
         ->middleware('org.member')
         ->name('orgs.email');
+});
+
+// Global admins only. Each page checks again on every Livewire request.
+Route::middleware(['auth', 'can:admin'])->prefix('/admin')->name('admin.')->group(function (): void {
+    Route::get('/', Admin\Overview::class)->name('overview');
+    Route::get('/organisations', Admin\Organisations::class)->name('organisations');
+    Route::get('/users', Admin\Users::class)->name('users');
+    Route::get('/access', Admin\Access::class)->name('access');
+    Route::get('/health', Admin\Health::class)->name('health');
+    Route::get('/activity', Admin\Activity::class)->name('activity');
 });
 
 Route::get('/xero/callback', XeroCallbackController::class)

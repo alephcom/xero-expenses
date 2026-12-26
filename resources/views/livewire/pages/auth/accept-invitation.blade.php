@@ -28,7 +28,7 @@ new #[Layout('layouts.guest')] class extends Component
 
         $this->invitationId = $invitation->id;
         $this->inviteEmail = $invitation->email;
-        $this->organisationName = $invitation->organisation->name;
+        $this->organisationName = (string) $invitation->organisation?->name;
 
         if (! Auth::check()) {
             session(['post_sso_invitation_plain' => $token]);
@@ -79,7 +79,9 @@ new #[Layout('layouts.guest')] class extends Component
         </div>
     @else
         <p class="text-sm text-gray-600 mb-2">
-            {{ __('You have been invited to join :org as :email.', ['org' => $organisationName, 'email' => $inviteEmail]) }}
+            {{ $organisationName === ''
+                ? __('You have been invited to use :app as :email.', ['app' => config('app.name'), 'email' => $inviteEmail])
+                : __('You have been invited to join :org as :email.', ['org' => $organisationName, 'email' => $inviteEmail]) }}
         </p>
 
         @guest

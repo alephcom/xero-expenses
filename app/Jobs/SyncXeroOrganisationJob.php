@@ -82,6 +82,13 @@ class SyncXeroOrganisationJob implements ShouldQueue
         $organisation = Organisation::findOrFail($this->organisationId);
         $user = User::findOrFail($this->initiatedByUserId);
 
+        // Suspended since it was queued: fail() closes the run, without reporting a bug.
+        if ($organisation->isSuspended() || $user->isSuspended()) {
+            $this->fail(new \RuntimeException('Suspended.'));
+
+            return;
+        }
+
         Gate::forUser($user)->authorize('sync', $organisation);
 
         OrganisationContext::set($organisation->id);

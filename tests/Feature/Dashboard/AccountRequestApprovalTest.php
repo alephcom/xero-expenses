@@ -119,16 +119,17 @@ class AccountRequestApprovalTest extends TestCase
         Notification::assertNothingSent();
     }
 
-    public function test_dashboard_shows_requests_card_only_to_global_admins(): void
+    public function test_requests_card_is_on_the_admin_access_page_only(): void
     {
         [$admin] = $this->adminWithOrg();
         $this->makeRequest();
 
-        $this->actingAs($admin)->get(route('dashboard'))->assertSee('Account requests');
+        $this->actingAs($admin)->get(route('admin.access'))->assertSee('Account requests');
+        $this->actingAs($admin)->get(route('dashboard'))->assertDontSee('Account requests');
 
         $orgAdmin = User::factory()->create();
         Organisation::query()->first()->users()->attach($orgAdmin->id, ['role' => 'admin']);
-        $this->actingAs($orgAdmin)->get(route('dashboard'))->assertDontSee('Account requests');
+        $this->actingAs($orgAdmin)->get(route('admin.access'))->assertForbidden();
     }
 
     private function makeRequest(): AccountRequest
@@ -164,20 +165,22 @@ class AccountRequestApprovalTest extends TestCase
         $this->artisan('users:admin', ['email' => 'nobody@example.com'])->assertFailed();
     }
 
-    public function test_requests_listed_and_declinable_when_no_organisations_exist(): void
+    public function test_a_request_can_be_approved_as_a_new_customer(): void
     {
         $admin = User::factory()->create();
         $admin->forceFill(['is_admin' => true])->save();
+        Notification::fake();
         $req = $this->makeRequest();
 
         Livewire::actingAs($admin)
             ->test(ManageAccountRequests::class)
             ->assertSee('Jo Bloggs')
-            ->assertSee('Decline')
-            ->assertDontSee('Approve &amp; invite', false)
-            ->call('decline', $req->id);
+            ->assertSee('New customer')
+            ->call('approve', $req->id, 'new', 'reviewer')
+            ->assertHasNoErrors();
 
-        $this->assertSame('declined', $req->fresh()->decision);
+        $this->assertSame('approved', $req->fresh()->decision);
+        $this->assertNull(Invitation::query()->sole()->organisation_id);
     }
 
     public function test_failed_invitation_email_reopens_request_for_retry(): void
