@@ -20,6 +20,22 @@
                 <p wire:loading wire:target="files, save" class="text-sm text-gray-500" role="status">{{ __('Uploading…') }}</p>
             </form>
 
+            @if ($forwardTo || auth()->user()->can('manageInboundEmail', $organisation))
+                <div class="bg-white shadow-sm sm:rounded-lg p-4 text-sm text-gray-700 space-y-1">
+                    @if ($forwardTo)
+                        <p>{{ __('Or forward receipts to') }} <span class="font-mono break-all select-all">{{ $forwardTo }}</span></p>
+                    @endif
+                    @can('manageInboundEmail', $organisation)
+                        <p>
+                            <a class="underline" href="{{ route('orgs.email', $organisation) }}" wire:navigate>{{ __('Email settings') }}</a>
+                            @if ($emailAttention)
+                                <span class="font-semibold text-amber-700">· {{ trans_choice(':count message needs attention|:count messages need attention', $emailAttention) }}</span>
+                            @endif
+                        </p>
+                    @endcan
+                </div>
+            @endif
+
             @if ($results)
                 <ul class="bg-white shadow-sm sm:rounded-lg divide-y divide-gray-100" role="status">
                     @foreach ($results as $result)

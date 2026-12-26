@@ -36,7 +36,21 @@ class DocumentStore
      */
     public function storeUpload(Organisation $organisation, UploadedFile $file, User $user): DocumentStoreResult
     {
-        $contents = (string) $file->get();
+        return $this->store($organisation, (string) $file->get(), $file->getClientOriginalName(), $user, null);
+    }
+
+    /**
+     * Store a file received by email, once per organisation. The caller must already have checked the sender.
+     *
+     * @throws UnsupportedDocumentException
+     */
+    public function storeEmail(Organisation $organisation, string $contents, string $filename, int $inboundEmailId): DocumentStoreResult
+    {
+        return $this->store($organisation, $contents, $filename, null, $inboundEmailId);
+    }
+
+    private function store(Organisation $organisation, string $contents, string $filename, ?User $user, ?int $inboundEmailId): DocumentStoreResult
+    {
         $size = strlen($contents);
 
         if ($size === 0) {
@@ -57,7 +71,7 @@ class DocumentStore
         $sha256 = hash('sha256', $contents);
 
         if ($existing = $this->findByHash($organisation, $sha256)) {
-            return $this->duplicateOf($existing, $contents, $file, $user);
+            return $this->duplicateOf($existing, $contents, $filename, $user);
         }
 
         $publicId = (string) Str::ulid();
@@ -68,21 +82,22 @@ class DocumentStore
         $disk->put($path, $contents);
 
         try {
-            $document = DB::transaction(function () use ($organisation, $publicId, $file, $mime, $size, $sha256, $path, $user): Document {
+            $document = DB::transaction(function () use ($organisation, $publicId, $filename, $mime, $size, $sha256, $path, $user, $inboundEmailId): Document {
                 $document = Document::create([
                     'organisation_id' => $organisation->id,
                     'public_id' => $publicId,
-                    'source' => Document::SOURCE_UPLOAD,
+                    'source' => $inboundEmailId === null ? Document::SOURCE_UPLOAD : Document::SOURCE_EMAIL,
+                    'inbound_email_id' => $inboundEmailId,
                     'status' => Document::STATUS_RECEIVED,
-                    'original_filename' => $this->cleanFilename($file->getClientOriginalName()),
+                    'original_filename' => $this->cleanFilename($filename),
                     'mime' => $mime,
                     'size' => $size,
                     'sha256' => $sha256,
                     'storage_path' => $path,
-                    'uploaded_by' => $user->id,
+                    'uploaded_by' => $user?->id,
                 ]);
 
-                $this->record($document, DocumentEvent::UPLOADED, $user);
+                $this->record($document, $user === null ? DocumentEvent::EMAILED : DocumentEvent::UPLOADED, $user);
 
                 return $document;
             });
@@ -91,7 +106,7 @@ class DocumentStore
 
             // Someone else uploaded the same file between the check and the insert.
             if ($e instanceof UniqueConstraintViolationException && ($existing = $this->findByHash($organisation, $sha256))) {
-                return $this->duplicateOf($existing, $contents, $file, $user);
+                return $this->duplicateOf($existing, $contents, $filename, $user);
             }
 
             throw $e;
@@ -108,7 +123,7 @@ class DocumentStore
             ->first();
     }
 
-    private function duplicateOf(Document $existing, string $contents, UploadedFile $file, User $user): DocumentStoreResult
+    private function duplicateOf(Document $existing, string $contents, string $filename, ?User $user): DocumentStoreResult
     {
         $disk = Storage::disk(Document::DISK);
 
@@ -118,8 +133,8 @@ class DocumentStore
             $this->record($existing, DocumentEvent::FILE_RESTORED, $user);
         }
 
-        $this->record($existing, DocumentEvent::DUPLICATE_UPLOAD, $user, [
-            'filename' => $this->cleanFilename($file->getClientOriginalName()),
+        $this->record($existing, $user === null ? DocumentEvent::DUPLICATE_EMAIL : DocumentEvent::DUPLICATE_UPLOAD, $user, [
+            'filename' => $this->cleanFilename($filename),
         ]);
 
         return new DocumentStoreResult($existing, duplicate: true);
@@ -128,12 +143,12 @@ class DocumentStore
     /**
      * @param  array<string, mixed>|null  $meta
      */
-    private function record(Document $document, string $event, User $user, ?array $meta = null): void
+    private function record(Document $document, string $event, ?User $user, ?array $meta = null): void
     {
         DocumentEvent::create([
             'organisation_id' => $document->organisation_id,
             'document_id' => $document->id,
-            'user_id' => $user->id,
+            'user_id' => $user?->id,
             'event' => $event,
             'meta' => $meta,
         ]);

@@ -83,6 +83,17 @@ Use `QUEUE_CONNECTION=database` (default in `.env.example`) so sync jobs can run
 - **`SyncXeroOrganisationJob`** always includes an **initiating user id**; `handle()` verifies that user is still a **member** of the organisation before calling Xero.
 - **CLI:** `php artisan xero:sync {public_id-or-slug}` — pass **`--acting-user={id}`** with a user who belongs to that org. Optional: `--from=YYYY-MM-DD`, `--to=YYYY-MM-DD`, `--queue` to dispatch instead of running inline.
 
+## Receiving receipts by email
+
+Members can forward receipts to an address for their organisation. A Cloudflare Email Worker passes each message to the app. Setup steps are in [`cloudflare/inbound-email/README.md`](cloudflare/inbound-email/README.md).
+
+- Attachments become documents. A receipt written in the message itself is saved as a PDF. Links are never followed.
+- A message is read automatically when its From address is a member's sign-in email or an allowed sender and passes DMARC, or when an allowed envelope sender passes SPF. Everything else is **held** until an admin accepts it.
+- Admins create or replace the address, manage allowed senders and handle held messages from **Documents → Email settings**.
+- At most `INBOUND_EMAIL_DAILY_LIMIT` (default 50) emailed documents are accepted per organisation per day; the rest are held.
+- Needs a worker on the `documents` queue, and the scheduler to mark abandoned messages as failed.
+- Stored messages are in `storage/app/private/documents/inbound`. Discarding a message deletes its file, and mail for unknown addresses is listed without being saved. Nothing else deletes them.
+
 ## AI assistants (MCP)
 
 Members can review expenses from Claude, through an MCP server at `/mcp`. It is off by default.

@@ -16,6 +16,8 @@ class Document extends Model
 
     public const SOURCE_UPLOAD = 'upload';
 
+    public const SOURCE_EMAIL = 'email';
+
     /** Stored, never sent to be read. */
     public const STATUS_RECEIVED = 'received';
 
@@ -51,6 +53,7 @@ class Document extends Model
         'sha256',
         'storage_path',
         'uploaded_by',
+        'inbound_email_id',
         'failure_message',
         'derived_path',
         'kind',

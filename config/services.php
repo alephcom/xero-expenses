@@ -49,6 +49,14 @@ return [
         ],
     ],
 
+    'inbound_email' => [
+        // The host part of forwarding addresses. Email intake is off while this or the secret is empty.
+        'domain' => env('INBOUND_EMAIL_DOMAIN'),
+        // Shared with the Email Worker. The previous one is also accepted, so it can be changed without losing mail.
+        'secrets' => [env('INBOUND_EMAIL_SECRET'), env('INBOUND_EMAIL_PREVIOUS_SECRET')],
+        'daily_limit' => (int) env('INBOUND_EMAIL_DAILY_LIMIT', 50),
+    ],
+
     'turnstile' => [
         'site_key' => env('TURNSTILE_SITE_KEY'),
         'secret_key' => env('TURNSTILE_SECRET_KEY'),

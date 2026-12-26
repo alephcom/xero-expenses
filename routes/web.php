@@ -8,6 +8,7 @@ use App\Http\Controllers\XeroOAuthController;
 use App\Livewire\Org\DocumentInbox;
 use App\Livewire\Org\DocumentReview;
 use App\Livewire\Org\ExpenseLineReview;
+use App\Livewire\Org\InboundEmailSettings;
 use App\Queries\ExpenseReview\OrganisationExpenseTotalsQuery;
 use Illuminate\Support\Facades\Route;
 
@@ -58,6 +59,10 @@ Route::middleware(['auth'])->group(function (): void {
         Route::get('/{document}', DocumentReview::class)->name('orgs.documents.show');
         Route::get('/{document}/file', DocumentFileController::class)->name('orgs.documents.file');
     });
+
+    Route::get('/orgs/{organisation}/email', InboundEmailSettings::class)
+        ->middleware('org.member')
+        ->name('orgs.email');
 });
 
 Route::get('/xero/callback', XeroCallbackController::class)
