@@ -10,6 +10,7 @@ use App\Models\Document;
 use App\Models\DocumentMatchDismissal;
 use App\Models\ExpenseLine;
 use App\Models\Organisation;
+use App\Models\ReceiptExemption;
 use App\Models\User;
 use App\Models\XeroConnection;
 use App\Models\XeroContact;
@@ -85,6 +86,48 @@ class ReceiptWorkspaceTest extends TestCase
                 $filter,
             );
         }
+    }
+
+    public function test_a_purchase_or_supplier_can_need_no_receipt(): void
+    {
+        $fee = $this->purchase('Stripe', 3);
+        $later = $this->purchase('Stripe', 4);
+        ExpenseLine::withoutGlobalScopes()->where('parent_transaction_id', $later->xero_transaction_id)
+            ->update(['parent_contact_id' => $fee->xero_contact_id]);
+        $oneOff = $this->purchase('Parking', 5);
+        $missing = $this->purchase('Missing Co', 20);
+
+        $component = $this->expenses()
+            ->call('setSupplierReceiptNotNeeded', 'spend', $fee->xero_transaction_id, true)
+            ->call('setPurchaseReceiptNotNeeded', 'spend', $oneOff->xero_transaction_id, true)
+            ->call('openPanel', 'spend', $fee->xero_transaction_id)
+            ->assertSee('Stripe never needs receipts')
+            ->assertSee('No receipt needed');
+
+        $statuses = $component->viewData('receiptStatuses');
+        foreach ([$fee, $later, $oneOff] as $purchase) {
+            $this->assertSame('not_needed', $statuses['spend|'.$purchase->xero_transaction_id]);
+        }
+
+        $shown = fn (string $filter) => $this->expenses()->set('receiptFilter', $filter)
+            ->viewData('purchases')->pluck('parent_transaction_id')->all();
+        $this->assertSame([$missing->xero_transaction_id], $shown('missing'));
+        $this->assertEqualsCanonicalizing(
+            [$fee->xero_transaction_id, $later->xero_transaction_id, $oneOff->xero_transaction_id],
+            $shown('not_needed'),
+        );
+
+        $component->call('setSupplierReceiptNotNeeded', 'spend', $later->xero_transaction_id, false);
+        $this->assertSame('missing', $component->viewData('receiptStatuses')['spend|'.$fee->xero_transaction_id]);
+    }
+
+    public function test_receipt_exemptions_stay_inside_the_organisation(): void
+    {
+        $other = $this->purchase('Stripe', 3, organisation: $this->organisation('two'));
+
+        $this->expenses()->call('setPurchaseReceiptNotNeeded', 'spend', $other->xero_transaction_id, true);
+
+        $this->assertSame(0, ReceiptExemption::withoutGlobalScopes()->count());
     }
 
     public function test_the_panel_offers_the_matching_receipt_and_attaches_it_in_one_step(): void

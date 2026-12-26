@@ -15,8 +15,10 @@ use App\Models\DocumentEvent;
 use App\Models\InboundAddress;
 use App\Models\McpAuditEntry;
 use App\Models\Organisation;
+use App\Models\ReceiptExemption;
 use App\Models\User;
 use App\Models\XeroConnection;
+use App\Models\XeroContact;
 use App\Models\XeroPublication;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
@@ -41,6 +43,21 @@ class McpReceiptToolsTest extends TestCase
         config(['services.inbound_email.domain' => 'receipts.example.com']);
         $this->user = User::factory()->create();
         $this->organisation = $this->organisation('Acme', McpAccess::Read, $this->user);
+    }
+
+    public function test_purchases_that_need_no_receipt_are_not_missing(): void
+    {
+        $organisation = $this->organisation('Exempt Co', McpAccess::Read, $this->user);
+        $this->purchase($organisation, 'Stripe', 3);
+        $oneOff = $this->purchase($organisation, 'Parking', 5);
+        $missing = $this->purchase($organisation, 'Corner Hardware', 40);
+        $stripe = XeroContact::withoutGlobalScopes()->where('name', 'Stripe')->sole()->xero_contact_id;
+        ReceiptExemption::set($organisation->id, $this->user->id, ReceiptExemption::SCOPE_SUPPLIER, $stripe, true);
+        ReceiptExemption::set($organisation->id, $this->user->id, ReceiptExemption::SCOPE_PURCHASE, $oneOff, true);
+
+        $result = $this->structured(FindMissingReceipts::class, ['organisation' => $organisation->public_id, ...self::NOVEMBER]);
+
+        $this->assertSame([$missing], array_column($result['purchases'], 'transaction_id'));
     }
 
     public function test_it_lists_only_purchases_without_a_receipt(): void

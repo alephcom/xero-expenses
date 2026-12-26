@@ -53,6 +53,7 @@
                             <option value="missing">{{ __('Receipt: Missing') }}</option>
                             <option value="match">{{ __('Receipt: Match found') }}</option>
                             <option value="attached">{{ __('Receipt: In Xero') }}</option>
+                            <option value="not_needed">{{ __('Receipt: Not needed') }}</option>
                         </select>
                         <select wire:model.live="reviewedFilter" aria-label="{{ __('Reviewed') }}" class="border-gray-300 rounded-md shadow-sm text-sm">
                             <option value="all">{{ __('Reviewed: All') }}</option>

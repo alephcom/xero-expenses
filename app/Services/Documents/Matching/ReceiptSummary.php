@@ -29,7 +29,7 @@ final class ReceiptSummary
     }
 
     /**
-     * Purchases with no receipt anywhere: none sent from here, none in Xero, and none waiting that looks right.
+     * Purchases with no receipt anywhere (leaving aside those marked as needing none): none sent from here, none in Xero, and none waiting that looks right.
      *
      * @return list<string> The transactions to leave out, besides those Xero has a file for
      */
@@ -55,8 +55,8 @@ final class ReceiptSummary
             ->all();
     }
 
-    /** attached, attaching, failed, match, xero or missing */
-    public function statusFor(string $transactionId, bool $hasFileInXero): string
+    /** attached, attaching, failed, match, xero, not_needed or missing */
+    public function statusFor(string $transactionId, bool $hasFileInXero, bool $notNeeded = false): string
     {
         $statuses = $this->publications->where('xero_transaction_id', $transactionId)->pluck('status');
 
@@ -66,6 +66,7 @@ final class ReceiptSummary
             $statuses->contains(XeroPublication::STATUS_FAILED) => 'failed',
             $this->documentsMatching($transactionId) !== [] => 'match',
             $hasFileInXero => 'xero',
+            $notNeeded => 'not_needed',
             default => 'missing',
         };
     }
