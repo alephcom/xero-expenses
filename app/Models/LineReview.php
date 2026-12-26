@@ -26,6 +26,7 @@ class LineReview extends Model
         'invoicing_push_pending_at',
         'invoicing_push_token',
         'notes',
+        'chosen_account_id',
         'xero_last_pushed_notes',
         'xero_push_error',
         'xero_note_push_error',

@@ -23,8 +23,6 @@ use Throwable;
 class XeroSyncService
 {
     /** @var list<string> */
-    private const EXPENSE_ACCOUNT_TYPES = ['EXPENSE', 'OVERHEADS', 'DIRECTCOSTS'];
-
     public function __construct(
         private readonly XeroApiClient $client,
     ) {}
@@ -195,7 +193,7 @@ class XeroSyncService
     {
         return XeroAccount::withoutGlobalScopes()
             ->where('organisation_id', $organisation->id)
-            ->whereIn('type', self::EXPENSE_ACCOUNT_TYPES)
+            ->whereIn('type', XeroAccount::EXPENSE_TYPES)
             ->pluck('xero_account_id')
             ->map(fn (string $id) => strtolower($id))
             ->all();
@@ -218,6 +216,7 @@ class XeroSyncService
                 'name' => $acc['Name'] ?? null,
                 'type' => $acc['Type'] ?? null,
                 'tax_type' => $acc['TaxType'] ?? null,
+                'is_archived' => ($acc['Status'] ?? null) === 'ARCHIVED',
                 'created_at' => now(),
                 'updated_at' => now(),
             ];
@@ -469,11 +468,29 @@ class XeroSyncService
             'status' => $source['Status'] ?? null,
             'has_attachments' => filter_var($source['HasAttachments'] ?? false, FILTER_VALIDATE_BOOL),
             'is_reconciled' => isset($source['IsReconciled']) ? filter_var($source['IsReconciled'], FILTER_VALIDATE_BOOL) : null,
+            'has_payments' => $this->hasPayments($sourceKind, $source),
             'xero_updated_at' => $this->updatedAt($updated),
             'removed_at' => null,
             'created_at' => now(),
             'updated_at' => now(),
         ];
+    }
+
+    /**
+     * Whether money has been applied to a bill. Null when Xero didn't say, and for spend money.
+     *
+     * @param  array<string, mixed>  $source
+     */
+    private function hasPayments(string $sourceKind, array $source): ?bool
+    {
+        if ($sourceKind !== ExpenseLine::SOURCE_BILL || ! isset($source['AmountPaid'])) {
+            return null;
+        }
+
+        return (float) $source['AmountPaid'] > 0
+            || ! empty($source['Payments'])
+            || ! empty($source['Prepayments'])
+            || ! empty($source['Overpayments']);
     }
 
     /** Only informational, so an unreadable value must not stop the sync. */
@@ -513,7 +530,7 @@ class XeroSyncService
                 ['organisation_id', 'xero_transaction_id'],
                 [
                     'source_kind', 'occurred_on', 'total', 'total_tax', 'currency_code', 'xero_contact_id', 'reference',
-                    'status', 'has_attachments', 'is_reconciled', 'xero_updated_at', 'removed_at', 'updated_at',
+                    'status', 'has_attachments', 'is_reconciled', 'has_payments', 'xero_updated_at', 'removed_at', 'updated_at',
                 ],
             );
         }

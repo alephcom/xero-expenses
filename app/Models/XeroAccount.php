@@ -17,7 +17,11 @@ class XeroAccount extends Model
         'name',
         'type',
         'tax_type',
+        'is_archived',
     ];
+
+    /** The account types that count as expenses. */
+    public const EXPENSE_TYPES = ['EXPENSE', 'OVERHEADS', 'DIRECTCOSTS'];
 
     public function organisation(): BelongsTo
     {

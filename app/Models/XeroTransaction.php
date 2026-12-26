@@ -24,6 +24,7 @@ class XeroTransaction extends Model
         'status',
         'has_attachments',
         'is_reconciled',
+        'has_payments',
         'xero_updated_at',
         'removed_at',
     ];
@@ -36,6 +37,7 @@ class XeroTransaction extends Model
             'total_tax' => 'decimal:4',
             'has_attachments' => 'boolean',
             'is_reconciled' => 'boolean',
+            'has_payments' => 'boolean',
             'xero_updated_at' => 'datetime',
             'removed_at' => 'datetime',
         ];

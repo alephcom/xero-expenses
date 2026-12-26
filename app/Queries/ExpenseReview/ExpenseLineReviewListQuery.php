@@ -69,7 +69,7 @@ class ExpenseLineReviewListQuery
             ? 'COALESCE(MAX(xt.total), SUM(el.line_amount))'
             : $aggregate.'('.$this->sortSqlColumn($criteria->sortColumn).')';
 
-        return $this->withTransaction($this->baseQuery($criteria))
+        return $this->baseQuery($criteria)
             ->groupBy('el.source_kind', 'el.parent_transaction_id')
             ->selectRaw('el.source_kind, el.parent_transaction_id, MIN(el.occurred_on) as occurred_on,
                 COALESCE(MAX(xt.total), SUM(el.line_amount)) as total, COUNT(*) as line_count,
@@ -113,14 +113,6 @@ class ExpenseLineReviewListQuery
             ->get();
     }
 
-    private function withTransaction(Builder $query): Builder
-    {
-        return $query->leftJoin('xero_transactions as xt', function ($join): void {
-            $join->on('xt.organisation_id', '=', 'el.organisation_id')
-                ->on('xt.xero_transaction_id', '=', 'el.parent_transaction_id');
-        });
-    }
-
     /**
      * The same rows as {@see self::paginate()} for specific lines, whatever their date.
      *
@@ -156,10 +148,17 @@ class ExpenseLineReviewListQuery
             'el.occurred_on',
             'el.line_amount',
             'el.currency_code',
+            'el.account_id',
             'el.account_code',
             'el.description',
             'el.parent_reference',
             'el.parent_contact_id',
+            'xt.is_reconciled',
+            'xt.status as transaction_status',
+            'xt.has_payments',
+            'lr.chosen_account_id',
+            'xa_chosen.code as chosen_account_code',
+            'xa_chosen.name as chosen_account_name',
             'xa.name as account_name',
             'xc_parent.name as parent_contact_name',
             'ltl.contact_id as linked_contact_id',
@@ -268,6 +267,10 @@ class ExpenseLineReviewListQuery
     {
         return DB::table('expense_lines as el')
             ->where('el.organisation_id', $organisationId)
+            ->leftJoin('xero_transactions as xt', function ($join): void {
+                $join->on('xt.organisation_id', '=', 'el.organisation_id')
+                    ->on('xt.xero_transaction_id', '=', 'el.parent_transaction_id');
+            })
             ->leftJoin('linked_transaction_lines as ltl', function ($join): void {
                 $join->on('ltl.organisation_id', '=', 'el.organisation_id')
                     ->on('ltl.source_transaction_id', '=', 'el.parent_transaction_id')
@@ -304,6 +307,10 @@ class ExpenseLineReviewListQuery
             ->leftJoin('xero_accounts as xa', function ($join): void {
                 $join->on('xa.organisation_id', '=', 'el.organisation_id')
                     ->whereRaw('el.account_id IS NOT NULL AND LOWER(xa.xero_account_id) = LOWER(el.account_id)');
+            })
+            ->leftJoin('xero_accounts as xa_chosen', function ($join): void {
+                $join->on('xa_chosen.organisation_id', '=', 'el.organisation_id')
+                    ->whereColumn('xa_chosen.xero_account_id', 'lr.chosen_account_id');
             });
     }
 

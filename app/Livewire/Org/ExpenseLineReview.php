@@ -640,6 +640,25 @@ class ExpenseLineReview extends Component
         session()->flash('status', __('Your changes will be sent to Xero shortly.'));
     }
 
+    public function updateAccount(string $sourceKind, string $parentTransactionId, string $lineItemId, ?string $accountId): void
+    {
+        $this->authorize('updateReviews', $this->organisation);
+
+        $line = $this->validatedLine($sourceKind, $parentTransactionId, $lineItemId);
+        $accountId = $accountId !== null && $accountId !== '' ? $accountId : null;
+
+        if ($accountId !== null) {
+            Validator::make(
+                ['account_id' => $accountId],
+                ['account_id' => [Rule::in($this->reviews()->selectableAccounts($this->organisation)->pluck('xero_account_id')->all())]],
+            )->validate();
+        }
+
+        if (! $this->reviews()->setAccount($this->organisation, auth()->user(), $line, $accountId)) {
+            session()->flash('billable_expense_locked', $this->reviews()->recodingLockReason($this->organisation, $line));
+        }
+    }
+
     public function clearSelection(): void
     {
         $this->selected = [];
@@ -1005,6 +1024,7 @@ class ExpenseLineReview extends Component
             : null;
         $data['activeSyncRun'] = $activeSyncRun;
         $data['activeSyncRunStepLabel'] = $this->labelForSyncStep($stepKey);
+        $data['accountChoices'] = $data['panel'] ?? null ? $this->reviews()->selectableAccounts($this->organisation) : collect();
         $data['visibleCols'] = $this->orderedVisibleDataColumns();
         $data['optionalColumnsForPicker'] = $this->optionalColumnsForPicker();
 

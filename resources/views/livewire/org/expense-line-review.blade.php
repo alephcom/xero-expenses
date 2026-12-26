@@ -247,6 +247,9 @@
                                                 <span class="break-words">{{ $line->description !== null && $line->description !== '' ? $line->description : '—' }}</span>
                                                 @if ($showAccount)
                                                     <span class="ml-2 text-xs text-gray-400">{{ $line->account_code }} {{ $line->account_name }}</span>
+                                                    @if ($line->chosen_account_id && \App\Services\ExpenseReview\RecodingLock::reason($line->source_kind, $line->is_reconciled, $line->transaction_status, $line->has_payments) === null)
+                                                        <span class="ml-1 text-xs text-amber-800">→ {{ $line->chosen_account_code }} {{ $line->chosen_account_name }} ({{ __('not in Xero') }})</span>
+                                                    @endif
                                                 @endif
                                             </td>
                                             @foreach ($cols as $col)

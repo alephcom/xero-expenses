@@ -12,10 +12,7 @@
     </button>
     @if ($expanded)
         <div id="{{ $editorId }}" class="space-y-3 border-t border-gray-100 p-3">
-            <p class="text-xs text-gray-500">
-                <span class="font-mono tabular-nums">{{ $line->account_code ?: '—' }}</span>
-                @if (! empty($line->account_name)) — {{ $line->account_name }} @endif
-            </p>
+            @include('livewire.org.partials.account-picker', ['line' => $line])
             <div class="flex gap-5">
                 <label class="inline-flex items-center gap-2">
                     <input type="checkbox" class="rounded border-gray-300 text-indigo-600" @checked((bool) $line->is_reviewed)
