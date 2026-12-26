@@ -122,7 +122,7 @@ Members can review expenses from Claude, through an MCP server at `/mcp`. It is 
 ### Set up
 
 1. Run `php artisan migrate`.
-2. Create signing keys with `php artisan passport:keys`, or set `PASSPORT_PRIVATE_KEY` and `PASSPORT_PUBLIC_KEY`. Every web server needs the same keys, and they must survive deploys: replacing them disconnects every assistant.
+2. With Docker, skip this step. Otherwise create signing keys with `php artisan passport:keys`, or set `PASSPORT_PRIVATE_KEY` and `PASSPORT_PUBLIC_KEY`. Every web server needs the same keys, and they must survive deploys: replacing them disconnects every assistant.
 3. Set `MCP_ENABLED=true`. If you cache config or routes, rebuild those caches.
 4. On the dashboard, an organisation admin picks an access level under **AI assistants**. Each organisation starts at Off.
 5. In Claude, signed in to the Team plan, add a custom connector with the address `https://your-domain/mcp`, then sign in with Xero and approve. For Claude Code: `claude mcp add --transport http expenses https://your-domain/mcp`.
@@ -134,12 +134,13 @@ Claude's web and desktop apps connect from Anthropic's servers, so the app must 
 | Level | Allows |
 | --- | --- |
 | Off | Only the organisation's name and id, and the member's role in it |
-| Read only | Search lines and contacts, totals, sync status |
-| Read and mark as reviewed | Also marks lines reviewed or not reviewed, in this app only |
-| Full | Also flags lines for invoicing, changes notes and starts syncs, which reach Xero |
+| Read only | Search lines and contacts, totals, sync status, missing and unmatched receipts, and the address to forward receipts to |
+| Read and mark as reviewed | Also marks lines reviewed or not reviewed, and corrects what was read from receipts, in this app only |
+| Full | Also flags lines for invoicing, changes notes, attaches receipts and starts syncs, which reach Xero |
 
+- **Missing receipts:** ask Claude to find missing receipts, or use the `find_receipts` prompt. With an email connector such as Gmail also connected, it looks for them in your mailbox and forwards the ones you agree to, to the organisation's receipt address ([setup](#receiving-receipts-by-email)). Forward from the address you sign in with. With Full access it can then attach them to their purchases; otherwise you do that in the app.
 - Assistants act as the signed-in user. Membership, role and access level are checked on every call.
-- Flagging for invoicing and changing notes return a preview first, and need a second call to apply it. The assistant is told to ask the user in between, but the app cannot check that it did.
+- Flagging for invoicing, changing notes and attaching receipts return a preview first, and need a second call to apply it. The assistant is told to ask the user in between, but the app cannot check that it did.
 - Changes are listed on the dashboard and stored in `mcp_audit_entries`.
 - Users can disconnect an assistant from their profile.
 - Only assistants that return users to an address in `MCP_REDIRECT_DOMAINS` can connect. The default covers Claude and programs on the user's own computer.
@@ -160,7 +161,7 @@ Expense data that an assistant reads is sent to the company that runs it. Read X
 - **Update:** `docker compose pull && docker compose stop worker scheduler && docker compose up -d`. Stopping the worker first lets its current job finish while the database is still up, which can take a few minutes during a Xero sync. In Arcane, stop `worker` and `scheduler` before redeploying.
 - **Backups:** the database (`db-data` volume), uploaded documents (`app-storage` volume) and `APP_KEY`, together. For example: `docker compose exec -T db sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysqldump --no-tablespaces -u "$MYSQL_USER" "$MYSQL_DATABASE"' > backup.sql`
 - **Other settings:** anything in `.env.example` can be added to `.env`.
-- **MCP:** set `PASSPORT_PRIVATE_KEY` and `PASSPORT_PUBLIC_KEY` (the contents of the keys made by `php artisan passport:keys`). Cloudflare Access or bot challenges on the hostname can block Claude.
+- **MCP:** set `MCP_ENABLED=true`. The signing keys are created when `web` next starts and kept in the `app-storage` volume. To use your own, set `PASSPORT_PRIVATE_KEY` and `PASSPORT_PUBLIC_KEY`; replacing keys disconnects every assistant. Cloudflare Access or bot challenges on the hostname can block Claude.
 - **Build it yourself:** `docker build -t xero-expenses .`, then set `APP_IMAGE=xero-expenses`.
 
 ## Production notes
@@ -178,7 +179,7 @@ Expense data that an assistant reads is sent to the company that runs it. Read X
 - Run a queue worker for the **`documents`** queue, for example `php artisan queue:work --queue=default,documents`, or a second worker for `documents` alone so a long Xero sync does not delay reading.
 - HEIC photos need `heif-convert` (Ubuntu: `apt install libheif-examples libheif-plugin-libde265`).
 - To measure accuracy on sample receipts without storing them: `php artisan documents:evaluate path/to/samples --model=claude-opus-5-6 --model=claude-haiku-5-5`. Put the right answers for `receipt.jpg` in `receipt.expected.json`, e.g. `{"supplier_name": "Corner Hardware", "document_date": "2026-03-01", "gst": "5.00", "total": "112.00"}`.
-- **Attaching to Xero:** open a purchase or a receipt and click **Attach**. This marks the document ready (values must be complete and warnings confirmed) and sends it. Only transactions from your last syncs are searched. A file attached to Xero cannot be removed from this app. Attaching runs on the `default` queue.
+- **Attaching to Xero:** ask an assistant with Full access, or open a purchase or a receipt and click **Attach**. This marks the document ready (values must be complete and warnings confirmed) and sends it. Only transactions from your last syncs are searched. A file attached to Xero cannot be removed from this app. Attaching runs on the `default` queue.
 - Run **`php artisan migrate`** after deploying to create the document tables.
 
 ## Optional: seeded test user

@@ -27,11 +27,7 @@ class ApproveAttachment
      */
     public function __invoke(Document $document, string $xeroTransactionId, int $revision, User $user): void
     {
-        $connection = XeroConnection::withoutGlobalScopes()->where('organisation_id', $document->organisation_id)->first();
-
-        if ($connection === null || $connection->needsReauthorization() || $connection->lacksAttachmentScope()) {
-            throw new PublishException(__('Reconnect Xero from the dashboard before attaching.'));
-        }
+        $this->checkConnection($document->organisation_id);
 
         DB::transaction(function () use ($document, $xeroTransactionId, $revision, $user): void {
             $fresh = Document::withoutGlobalScopes()->lockForUpdate()->findOrFail($document->id);
@@ -86,6 +82,16 @@ class ApproveAttachment
 
             AttachDocumentJob::dispatch($publication->id, $fresh->organisation_id)->afterCommit();
         });
+    }
+
+    /** @throws PublishException */
+    public function checkConnection(int $organisationId): void
+    {
+        $connection = XeroConnection::withoutGlobalScopes()->where('organisation_id', $organisationId)->first();
+
+        if ($connection === null || $connection->needsReauthorization() || $connection->lacksAttachmentScope()) {
+            throw new PublishException(__('Reconnect Xero from the dashboard before attaching.'));
+        }
     }
 
     /** Fixed for a document, so a repeat finds what an earlier attempt uploaded. */

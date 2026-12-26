@@ -10,8 +10,11 @@ use App\Mcp\Prompts\BillableExpenses;
 use App\Mcp\Prompts\MonthEndReview;
 use App\Mcp\Resources\ReviewTableApp;
 use App\Mcp\Servers\ExpenseReviewServer;
+use App\Mcp\Tools\AttachReceipt;
+use App\Mcp\Tools\FindMissingReceipts;
 use App\Mcp\Tools\GetSyncStatus;
 use App\Mcp\Tools\ListOrganisations;
+use App\Mcp\Tools\ListUnmatchedReceipts;
 use App\Mcp\Tools\MarkLinesReviewed;
 use App\Mcp\Tools\OrganisationTool;
 use App\Mcp\Tools\RequestSync;
@@ -20,6 +23,7 @@ use App\Mcp\Tools\SearchExpenseLines;
 use App\Mcp\Tools\SetInvoicing;
 use App\Mcp\Tools\SetLineNote;
 use App\Mcp\Tools\ShowReviewTable;
+use App\Mcp\Tools\UpdateReceipt;
 use App\Models\LineReview;
 use App\Models\McpAuditEntry;
 use App\Models\Organisation;
@@ -83,11 +87,15 @@ class McpToolsTest extends TestCase
         return [
             'search lines' => [SearchExpenseLines::class, McpAccess::Read, []],
             'review table' => [ShowReviewTable::class, McpAccess::Read, []],
+            'missing receipts' => [FindMissingReceipts::class, McpAccess::Read, []],
+            'unmatched receipts' => [ListUnmatchedReceipts::class, McpAccess::Read, []],
             'search contacts' => [SearchContacts::class, McpAccess::Read, ['name' => 'a']],
             'sync status' => [GetSyncStatus::class, McpAccess::Read, []],
             'mark reviewed' => [MarkLinesReviewed::class, McpAccess::Review, ['line_ids' => ['@line'], 'reviewed' => true]],
             'set invoicing' => [SetInvoicing::class, McpAccess::Xero, ['line_ids' => ['@line'], 'needs_invoicing' => true]],
             'set note' => [SetLineNote::class, McpAccess::Xero, ['line_id' => '@line', 'note' => 'Hi']],
+            'update receipt' => [UpdateReceipt::class, McpAccess::Review, ['receipt_id' => '@receipt', 'total' => '5.00']],
+            'attach receipt' => [AttachReceipt::class, McpAccess::Xero, ['receipt_id' => '@receipt', 'transaction_id' => '@transaction']],
             'request sync' => [RequestSync::class, McpAccess::Xero, self::NOVEMBER],
         ];
     }
@@ -98,8 +106,13 @@ class McpToolsTest extends TestCase
      */
     private function fill(array $arguments, Organisation $organisation, string $lineId): array
     {
-        array_walk_recursive($arguments, function (&$value) use ($lineId): void {
-            $value = $value === '@line' ? $lineId : $value;
+        array_walk_recursive($arguments, function (&$value) use ($organisation, $lineId): void {
+            $value = match ($value) {
+                '@line' => $lineId,
+                '@receipt' => $this->document($organisation, 'Corner Hardware', 40)->public_id,
+                '@transaction' => $this->purchase($organisation, 'Corner Hardware', 40),
+                default => $value,
+            };
         });
 
         return ['organisation' => $organisation->public_id, ...$arguments];
@@ -109,6 +122,7 @@ class McpToolsTest extends TestCase
     public function test_each_tool_needs_its_access_level(string $tool, McpAccess $needed, array $arguments): void
     {
         $organisation = $this->organisation('Acme', McpAccess::Off, $this->user);
+        $this->connectForAttachments($organisation);
         $arguments = $this->fill($arguments, $organisation, $this->line($organisation));
 
         foreach (McpAccess::cases() as $level) {

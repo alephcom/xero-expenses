@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Admin area** (`/admin`, global admins): customer and user counts, suspend and restore, open sign-up switch, invitations for new customers, access requests (moved from the dashboard), a health page with retries, and an activity log. Run `php artisan migrate` when deploying.
+- **Assistants can find and attach missing receipts:** New `find_missing_receipts`, `list_unmatched_receipts`, `update_receipt` and `attach_receipt` tools and a `find_receipts` prompt. With an email connector, Claude can look for the receipts in your mailbox and forward them to the organisation's receipt address. Attaching needs Full access and a confirmed preview.
+- **Docker creates the assistants' signing keys:** With `MCP_ENABLED=true` and no `PASSPORT_*` keys set, `web` makes them on first start and keeps them in the `app-storage` volume.
 - **Error tracking:** set `SENTRY_LARAVEL_DSN` to send errors to Sentry.
 
 ### Changed

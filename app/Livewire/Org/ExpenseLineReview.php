@@ -935,7 +935,7 @@ class ExpenseLineReview extends Component
         $published = $receipts->transactionsWith(XeroPublication::STATUS_DONE, XeroPublication::STATUS_PENDING, XeroPublication::STATUS_FAILED);
 
         [$only, $except, $hasFile, $also] = match ($this->receiptFilter) {
-            'missing' => [null, [...$published, ...$receipts->matchedTransactions()], false, []],
+            'missing' => [null, $receipts->notMissing(), false, []],
             'match' => [array_values(array_diff($receipts->matchedTransactions(), $published)), [], null, []],
             'attached' => [null, [], true, $receipts->transactionsWith(XeroPublication::STATUS_DONE)],
             default => [null, [], null, []],

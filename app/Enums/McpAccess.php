@@ -32,9 +32,9 @@ enum McpAccess: string
     {
         return match ($this) {
             self::Off => __('AI assistants cannot see this organisation’s data.'),
-            self::Read => __('Search expense lines and contacts, and see totals and sync status.'),
-            self::Review => __('Also mark lines as reviewed or not reviewed. Nothing is sent to Xero.'),
-            self::Xero => __('Also set invoicing and customers, add notes to Xero history, and start a sync.'),
+            self::Read => __('Search expense lines and contacts, and see totals, sync status, missing receipts and the address to forward them to.'),
+            self::Review => __('Also mark lines as reviewed or not reviewed, and correct what was read from receipts. Nothing is sent to Xero.'),
+            self::Xero => __('Also set invoicing and customers, add notes to Xero history, attach receipts, and start a sync.'),
         };
     }
 
