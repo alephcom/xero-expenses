@@ -7,6 +7,7 @@ use App\Livewire\Concerns\UploadsReceipts;
 use App\Models\Document;
 use App\Models\ExpenseLine;
 use App\Models\Organisation;
+use App\Models\ReceiptExemption;
 use App\Models\SyncRun;
 use App\Models\XeroPublication;
 use App\Models\XeroTransaction;
@@ -102,7 +103,7 @@ class ExpenseLineReview extends Component
     /** @var TemporaryUploadedFile|null */
     public $purchaseFile = null;
 
-    public const RECEIPT_FILTERS = ['all', 'missing', 'match', 'attached'];
+    public const RECEIPT_FILTERS = ['all', 'missing', 'match', 'attached', 'not_needed'];
 
     /**
      * Optional table columns that are visible (date and amount are always shown).
@@ -497,6 +498,31 @@ class ExpenseLineReview extends Component
         $this->reset('results');
     }
 
+    public function setPurchaseReceiptNotNeeded(string $sourceKind, string $transactionId, bool $value): void
+    {
+        $this->setReceiptNotNeeded($sourceKind, $transactionId, ReceiptExemption::SCOPE_PURCHASE, $value);
+    }
+
+    /** Applies to every purchase from the supplier of this one, past and future. */
+    public function setSupplierReceiptNotNeeded(string $sourceKind, string $transactionId, bool $value): void
+    {
+        $this->setReceiptNotNeeded($sourceKind, $transactionId, ReceiptExemption::SCOPE_SUPPLIER, $value);
+    }
+
+    private function setReceiptNotNeeded(string $sourceKind, string $transactionId, string $scope, bool $value): void
+    {
+        $this->authorize('updateReviews', $this->organisation);
+
+        $line = app(ExpenseLineReviewListQuery::class)
+            ->linesOfPurchase($this->organisation->id, $sourceKind, $transactionId)
+            ->first();
+        $xeroId = $scope === ReceiptExemption::SCOPE_SUPPLIER ? $line?->parent_contact_id : $line?->parent_transaction_id;
+
+        if ($xeroId !== null) {
+            ReceiptExemption::set($this->organisation->id, (int) auth()->id(), $scope, (string) $xeroId, $value);
+        }
+    }
+
     /** Offer a receipt that is not attached yet for the open purchase. */
     public function chooseDocument(string $publicId): void
     {
@@ -888,7 +914,7 @@ class ExpenseLineReview extends Component
             'rows' => $rows,
             'pageSelectionKeys' => $pageSelectionKeys,
             'receiptStatuses' => $purchases->getCollection()->mapWithKeys(fn (object $purchase): array => [
-                self::parentGroupKey($purchase) => $receipts->statusFor($purchase->parent_transaction_id, (bool) $purchase->has_file),
+                self::parentGroupKey($purchase) => $receipts->statusFor($purchase->parent_transaction_id, (bool) $purchase->has_file, (bool) $purchase->receipt_not_needed),
             ])->all(),
             'panel' => $panel,
             'unmatchedCount' => Document::unattached($this->organisation->id)->count(),
@@ -911,7 +937,8 @@ class ExpenseLineReview extends Component
             ->where('organisation_id', $this->organisation->id)
             ->where('xero_transaction_id', $transactionId)
             ->first();
-        $status = $receipts->statusFor($transactionId, (bool) $transaction?->has_attachments);
+        $notNeeded = $lines->first()->purchase_exemption_id !== null || $lines->first()->supplier_exemption_id !== null;
+        $status = $receipts->statusFor($transactionId, (bool) $transaction?->has_attachments, $notNeeded);
 
         $documents = fn (array $ids) => Document::withoutGlobalScopes()
             ->where('organisation_id', $this->organisation->id)
@@ -953,11 +980,12 @@ class ExpenseLineReview extends Component
     {
         $published = $receipts->transactionsWith(XeroPublication::STATUS_DONE, XeroPublication::STATUS_PENDING, XeroPublication::STATUS_FAILED);
 
-        [$only, $except, $hasFile, $also] = match ($this->receiptFilter) {
-            'missing' => [null, $receipts->notMissing(), false, []],
-            'match' => [array_values(array_diff($receipts->matchedTransactions(), $published)), [], null, []],
-            'attached' => [null, [], true, $receipts->transactionsWith(XeroPublication::STATUS_DONE)],
-            default => [null, [], null, []],
+        [$only, $except, $hasFile, $also, $notNeeded] = match ($this->receiptFilter) {
+            'missing' => [null, $receipts->notMissing(), false, [], false],
+            'match' => [array_values(array_diff($receipts->matchedTransactions(), $published)), [], null, [], null],
+            'attached' => [null, [], true, $receipts->transactionsWith(XeroPublication::STATUS_DONE), null],
+            'not_needed' => [null, $receipts->notMissing(), false, [], true],
+            default => [null, [], null, [], null],
         };
 
         return new ExpenseLineReviewListCriteria(
@@ -974,6 +1002,7 @@ class ExpenseLineReview extends Component
             exceptTransactions: $except,
             hasFileInXero: $hasFile,
             alsoTransactions: $also,
+            receiptNotNeeded: $notNeeded,
         );
     }
 

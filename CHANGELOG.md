@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Account picker with suggestions:** Choose an expense account for a line, with a suggestion from how that supplier's other purchases are coded. Choices are saved in the app only and are not sent to Xero. Reconciled spend and bills with payments are locked. Run `php artisan migrate` when deploying, then sync.
+- **Receipts not needed:** Mark a purchase, or everything from a supplier (such as Stripe), as needing no receipt. These show as **Not needed**, have their own receipt filter, and are left out of the missing receipts list and `find_missing_receipts`. Run `php artisan migrate` when deploying.
 - **Admin area** (`/admin`, global admins): customer and user counts, suspend and restore, open sign-up switch, invitations for new customers, access requests (moved from the dashboard), a health page with retries, and an activity log. Run `php artisan migrate` when deploying.
 - **Assistants can find and attach missing receipts:** New `find_missing_receipts`, `list_unmatched_receipts`, `update_receipt` and `attach_receipt` tools and a `find_receipts` prompt. With an email connector, Claude can look for the receipts in your mailbox and forward them to the organisation's receipt address. Attaching needs Full access and a confirmed preview.
 - **Docker creates the assistants' signing keys:** With `MCP_ENABLED=true` and no `PASSPORT_*` keys set, `web` makes them on first start and keeps them in the `app-storage` volume.
@@ -17,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Public home page:** Now summarises receipt matching and the Claude connection.
 - **Expenses and receipts are one workspace:** The expense list has one row per purchase with its lines underneath and a Receipt column. Opening a purchase shows its receipt and line settings beside the list. The Documents page is now the **Unmatched receipts** tab. **Attach** replaces the separate "Mark as ready" then "Attach" steps. You can add a receipt from a purchase, search for a purchase to match by hand, and reject a suggestion with **Not this one**. Run `php artisan migrate` when deploying.
 
 ### Security
