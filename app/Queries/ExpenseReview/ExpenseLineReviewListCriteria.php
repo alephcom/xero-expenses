@@ -22,5 +22,7 @@ readonly class ExpenseLineReviewListCriteria
         public ?bool $hasFileInXero = null,
         /** @var list<string> Transactions that pass the file test whatever Xero says */
         public array $alsoTransactions = [],
+        /** Only purchases marked as needing no receipt (true) or only the others (false). */
+        public ?bool $receiptNotNeeded = null,
     ) {}
 }

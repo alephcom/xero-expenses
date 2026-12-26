@@ -22,7 +22,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('find_missing_receipts')]
-#[Description('List purchases (bank spend and supplier bills) that have no receipt: no file in Xero as of the last sync, and none waiting in this app that looks like a match. Give date_from and date_to, or a date_preset; the default is last month. Also returns receipt_email, the address receipts can be forwarded to.')]
+#[Description('List purchases (bank spend and supplier bills) that have no receipt: no file in Xero as of the last sync, and none waiting in this app that looks like a match. Purchases and suppliers marked in the app as needing no receipt are left out. Give date_from and date_to, or a date_preset; the default is last month. Also returns receipt_email, the address receipts can be forwarded to.')]
 #[IsReadOnly]
 #[IsOpenWorld(false)]
 class FindMissingReceipts extends OrganisationTool
@@ -80,6 +80,7 @@ class FindMissingReceipts extends OrganisationTool
             sortDirection: 'desc',
             exceptTransactions: $this->receipts->for($organisation->id)->notMissing(),
             hasFileInXero: false,
+            receiptNotNeeded: false,
         );
 
         $page = $this->lines->paginatePurchases($criteria, (int) ($input['per_page'] ?? 25), (int) ($input['page'] ?? 1));

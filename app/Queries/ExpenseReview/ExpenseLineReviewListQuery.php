@@ -2,6 +2,7 @@
 
 namespace App\Queries\ExpenseReview;
 
+use App\Models\ReceiptExemption;
 use App\Models\XeroContact;
 use App\Support\ExpenseLineKey;
 use App\Support\TextSearch;
@@ -74,7 +75,8 @@ class ExpenseLineReviewListQuery
                 COALESCE(MAX(xt.total), SUM(el.line_amount)) as total, COUNT(*) as line_count,
                 MAX(el.currency_code) as currency_code, MAX(el.parent_reference) as parent_reference,
                 MAX(xc_parent.name) as contact_name,
-                MAX(CASE WHEN xt.has_attachments THEN 1 ELSE 0 END) as has_file')
+                MAX(CASE WHEN xt.has_attachments THEN 1 ELSE 0 END) as has_file,
+                MAX(CASE WHEN rx_purchase.id IS NULL AND rx_supplier.id IS NULL THEN 0 ELSE 1 END) as receipt_not_needed')
             ->orderByRaw($sort.' '.$direction)
             ->orderBy('el.parent_transaction_id')
             ->orderBy('el.source_kind')
@@ -171,6 +173,8 @@ class ExpenseLineReviewListQuery
             'lr.xero_push_error',
             'lr.xero_note_push_error',
             'xc_sel.name as selected_contact_name',
+            'rx_purchase.id as purchase_exemption_id',
+            'rx_supplier.id as supplier_exemption_id',
         ]);
     }
 
@@ -239,6 +243,12 @@ class ExpenseLineReviewListQuery
             }
         }
 
+        if ($c->receiptNotNeeded === true) {
+            $query->where(fn ($q) => $q->whereNotNull('rx_purchase.id')->orWhereNotNull('rx_supplier.id'));
+        } elseif ($c->receiptNotNeeded === false) {
+            $query->whereNull('rx_purchase.id')->whereNull('rx_supplier.id');
+        }
+
         if ($c->search !== '') {
             TextSearch::whereContains($query, [
                 'el.description',
@@ -280,6 +290,16 @@ class ExpenseLineReviewListQuery
             ->leftJoin('xero_contacts as xc_parent', function ($join): void {
                 $join->on('xc_parent.organisation_id', '=', 'el.organisation_id')
                     ->whereColumn('xc_parent.xero_contact_id', 'el.parent_contact_id');
+            })
+            ->leftJoin('receipt_exemptions as rx_purchase', function ($join): void {
+                $join->on('rx_purchase.organisation_id', '=', 'el.organisation_id')
+                    ->where('rx_purchase.scope', ReceiptExemption::SCOPE_PURCHASE)
+                    ->whereColumn('rx_purchase.xero_id', 'el.parent_transaction_id');
+            })
+            ->leftJoin('receipt_exemptions as rx_supplier', function ($join): void {
+                $join->on('rx_supplier.organisation_id', '=', 'el.organisation_id')
+                    ->where('rx_supplier.scope', ReceiptExemption::SCOPE_SUPPLIER)
+                    ->whereColumn('rx_supplier.xero_id', 'el.parent_contact_id');
             })
             ->leftJoin('xero_accounts as xa', function ($join): void {
                 $join->on('xa.organisation_id', '=', 'el.organisation_id')

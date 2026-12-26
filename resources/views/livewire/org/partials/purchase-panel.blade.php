@@ -21,6 +21,25 @@
         <button type="button" wire:click="closePanel" class="px-2 text-2xl leading-none text-gray-400 hover:text-gray-700" aria-label="{{ __('Close') }}">×</button>
     </div>
 
+    @can('updateReviews', $organisation)
+        @php $args = \Illuminate\Support\Js::from($panel['sourceKind']).', '.\Illuminate\Support\Js::from($panel['transactionId']); @endphp
+        <fieldset class="space-y-1 text-gray-700">
+            <legend class="sr-only">{{ __('Receipt not needed') }}</legend>
+            <label class="flex items-start gap-2 cursor-pointer" wire:key="exempt-purchase-{{ $panel['transactionId'] }}">
+                <input type="checkbox" class="mt-0.5 rounded border-gray-300 text-indigo-600" @checked($first->purchase_exemption_id !== null)
+                    wire:change="setPurchaseReceiptNotNeeded({{ $args }}, $event.target.checked)">
+                <span>{{ __('This purchase needs no receipt') }}</span>
+            </label>
+            @if ($first->parent_contact_id !== null)
+                <label class="flex items-start gap-2 cursor-pointer" wire:key="exempt-supplier-{{ $panel['transactionId'] }}">
+                    <input type="checkbox" class="mt-0.5 rounded border-gray-300 text-indigo-600" @checked($first->supplier_exemption_id !== null)
+                        wire:change="setSupplierReceiptNotNeeded({{ $args }}, $event.target.checked)">
+                    <span class="break-words">{{ __(':supplier never needs receipts', ['supplier' => $first->parent_contact_name ?? __('This supplier')]) }}</span>
+                </label>
+            @endif
+        </fieldset>
+    @endcan
+
     <x-upload-results :organisation="$organisation" :results="$results" :errors="$errors" />
 
     @foreach ($panel['attached'] as $document)
@@ -50,7 +69,7 @@
             x-data="{ over: false }" x-on:dragover.prevent="over = true" x-on:dragleave="over = false"
             x-on:drop.prevent="over = false; if ($event.dataTransfer.files.length) $wire.upload('purchaseFile', $event.dataTransfer.files[0], () => $wire.uploadForPurchase())"
             :class="over && 'border-indigo-500 bg-indigo-50'">
-            <p class="font-medium">{{ $panel['attached']->isEmpty() && $panel['status'] !== 'xero' ? __('No receipt yet') : __('Add another receipt') }}</p>
+            <p class="font-medium">{{ match (true) { $panel['status'] === 'not_needed' => __('No receipt needed'), $panel['attached']->isEmpty() && $panel['status'] !== 'xero' => __('No receipt yet'), default => __('Add another receipt') } }}</p>
             <p class="text-gray-500">{{ __('Drop a file here or take a photo') }}</p>
             <label class="inline-flex cursor-pointer items-center px-4 py-2 bg-gray-800 rounded-md font-semibold text-xs text-white uppercase tracking-widest hover:bg-gray-700 focus-within:ring-2 focus-within:ring-indigo-500">
                 <span wire:loading.remove wire:target="purchaseFile, uploadForPurchase">{{ __('Add receipt') }}</span>
