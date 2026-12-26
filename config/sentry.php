@@ -23,7 +23,7 @@ return [
         'sql_queries' => true,
         'sql_bindings' => false,
         'queue_info' => true,
-        'command_info' => true,
+        'command_info' => false,
         'http_client_requests' => false,
         'notifications' => false,
     ],

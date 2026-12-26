@@ -80,7 +80,9 @@
                 <li wire:key="job-{{ $job['uuid'] }}" class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2">
                     <span class="text-gray-700 break-words">{{ $job['name'] }} · {{ $job['exception'] }} · {{ $job['failed_at'] }}</span>
                     <span class="flex gap-2">
-                        <x-secondary-button wire:click="retryJob('{{ $job['uuid'] }}')">{{ __('Retry') }}</x-secondary-button>
+                        @if ($job['replayable'])
+                            <x-secondary-button wire:click="retryJob('{{ $job['uuid'] }}')">{{ __('Retry') }}</x-secondary-button>
+                        @endif
                         <x-secondary-button wire:click="forgetJob('{{ $job['uuid'] }}')" wire:confirm="{{ __('Delete this failed job?') }}">{{ __('Delete') }}</x-secondary-button>
                     </span>
                 </li>

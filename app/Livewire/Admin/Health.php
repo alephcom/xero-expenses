@@ -2,8 +2,11 @@
 
 namespace App\Livewire\Admin;
 
+use App\Enums\LineReviewPush;
 use App\Enums\OrganisationRole;
 use App\Exceptions\SyncRequestRefusedException;
+use App\Jobs\AttachDocumentJob;
+use App\Jobs\ExtractDocumentJob;
 use App\Jobs\ProcessInboundEmailJob;
 use App\Jobs\SyncXeroOrganisationJob;
 use App\Models\AdminAuditEntry;
@@ -22,10 +25,22 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Throwable;
 
 class Health extends AdminPage
 {
     private const LIMIT = 50;
+
+    /**
+     * These record the failure on their own row, so replaying the job would do nothing or fail again.
+     * They are retried from the sections above, or by members.
+     */
+    private const NOT_REPLAYABLE = [
+        AttachDocumentJob::class,
+        ExtractDocumentJob::class,
+        ProcessInboundEmailJob::class,
+        SyncXeroOrganisationJob::class,
+    ];
 
     /** Syncs again as one of the organisation's own admins, as a sync always runs for a member. */
     public function retrySync(int $runId, SyncRequester $requester): void
@@ -66,18 +81,22 @@ class Health extends AdminPage
     {
         $this->resetMessages();
 
-        $claimed = DB::transaction(function () use ($id): bool {
-            $claimed = InboundEmail::withoutGlobalScopes()
-                ->whereKey($id)
-                ->where('status', InboundEmail::STATUS_FAILED)
-                ->update(['status' => InboundEmail::STATUS_RECEIVED, 'reason' => null, 'updated_at' => now()]) === 1;
+        $claimed = InboundEmail::withoutGlobalScopes()
+            ->whereKey($id)
+            ->where('status', InboundEmail::STATUS_FAILED)
+            ->update(['status' => InboundEmail::STATUS_RECEIVED, 'reason' => null, 'updated_at' => now()]) === 1;
 
-            if ($claimed) {
+        if ($claimed) {
+            try {
                 ProcessInboundEmailJob::dispatch($id);
-            }
+            } catch (Throwable $e) {
+                // Back to failed, so it stays listed and can be retried.
+                InboundEmail::withoutGlobalScopes()->whereKey($id)->where('status', InboundEmail::STATUS_RECEIVED)
+                    ->update(['status' => InboundEmail::STATUS_FAILED, 'reason' => __('The message could not be queued.')]);
 
-            return $claimed;
-        });
+                throw $e;
+            }
+        }
 
         if ($claimed) {
             $this->done('email.retried', "Retried inbound email #{$id}.", __('Email queued.'));
@@ -101,7 +120,7 @@ class Health extends AdminPage
     public function retryJob(string $uuid): void
     {
         $this->resetMessages();
-        $this->failedJob($uuid);
+        abort_unless($this->isReplayable($this->failedJob($uuid)->payload), 403);
         Artisan::call('queue:retry', ['id' => [$uuid]]);
 
         $this->done('job.retried', "Retried failed job {$uuid}.", __('Job queued again.'));
@@ -142,7 +161,8 @@ class Health extends AdminPage
                 XeroPublication::withoutGlobalScopes()->where('status', XeroPublication::STATUS_FAILED)),
             'pushFailures' => $this->countByOrganisation(
                 LineReview::withoutGlobalScopes()->where(fn ($query) => $query
-                    ->whereNotNull('invoicing_push_error')->orWhereNotNull('note_push_error'))),
+                    ->whereNotNull(LineReviewPush::Invoicing->errorColumn())
+                    ->orWhereNotNull(LineReviewPush::Note->errorColumn()))),
             'failedJobs' => $this->failedJobs(),
             'sentryUrl' => config('services.sentry_dashboard_url'),
         ]);
@@ -158,7 +178,7 @@ class Health extends AdminPage
     /**
      * The job and exception classes only. Payloads and messages can hold customer data.
      *
-     * @return Collection<int, array{uuid: string, name: string, exception: string, failed_at: string}>
+     * @return Collection<int, array{uuid: string, name: string, exception: string, failed_at: string, replayable: bool}>
      */
     private function failedJobs(): Collection
     {
@@ -168,12 +188,18 @@ class Health extends AdminPage
                 'name' => class_basename((string) (json_decode($job->payload, true)['displayName'] ?? 'Job')),
                 'exception' => class_basename(Str::before(Str::before($job->exception, ':'), ' ')),
                 'failed_at' => $job->failed_at,
+                'replayable' => $this->isReplayable($job->payload),
             ]);
     }
 
-    private function failedJob(string $uuid): void
+    private function failedJob(string $uuid): object
     {
-        abort_unless(DB::table(config('queue.failed.table', 'failed_jobs'))->where('uuid', $uuid)->exists(), 404);
+        return DB::table(config('queue.failed.table', 'failed_jobs'))->where('uuid', $uuid)->first() ?? abort(404);
+    }
+
+    private function isReplayable(string $payload): bool
+    {
+        return ! in_array(json_decode($payload, true)['displayName'] ?? null, self::NOT_REPLAYABLE, true);
     }
 
     private function resetMessages(): void

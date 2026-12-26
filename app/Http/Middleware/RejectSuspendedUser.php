@@ -12,7 +12,12 @@ class RejectSuspendedUser
 {
     public function handle(Request $request, Closure $next): Response
     {
-        if (! $request->user()?->isSuspended()) {
+        $user = $request->user();
+        // Sessions from before a suspension stay dead after the user is restored.
+        $stale = $user !== null && $request->hasSession()
+            && (int) $request->session()->get('session_version', 0) !== (int) $user->session_version;
+
+        if (! $user?->isSuspended() && ! $stale) {
             return $next($request);
         }
 
@@ -22,6 +27,8 @@ class RejectSuspendedUser
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
-        return redirect()->route('login')->withErrors(['xero' => __('Your access has been suspended.')]);
+        return redirect()->route('login')->withErrors(['xero' => $user->isSuspended()
+            ? __('Your access has been suspended.')
+            : __('Please sign in again.')]);
     }
 }

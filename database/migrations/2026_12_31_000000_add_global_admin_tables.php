@@ -26,6 +26,7 @@ return new class extends Migration
         Schema::table('users', function (Blueprint $table): void {
             $table->timestamp('suspended_at')->nullable();
             $table->timestamp('last_login_at')->nullable();
+            $table->unsignedInteger('session_version')->default(0);
         });
 
         Schema::table('organisations', function (Blueprint $table): void {
@@ -45,7 +46,7 @@ return new class extends Migration
             $table->unsignedBigInteger('organisation_id')->nullable(false)->change();
         });
         Schema::table('organisations', fn (Blueprint $table) => $table->dropColumn('suspended_at'));
-        Schema::table('users', fn (Blueprint $table) => $table->dropColumn(['suspended_at', 'last_login_at']));
+        Schema::table('users', fn (Blueprint $table) => $table->dropColumn(['suspended_at', 'last_login_at', 'session_version']));
         Schema::dropIfExists('admin_audit_entries');
         Schema::dropIfExists('app_settings');
     }

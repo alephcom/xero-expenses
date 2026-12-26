@@ -92,10 +92,8 @@ class PushLineReviewToXeroJob implements ShouldQueue
                 if (($review = $this->review()) === null) {
                     return;
                 }
-                if ($part === LineReviewPush::Invoicing) {
-                    $review->finishInvoicingPush();
-                }
-                $this->setError($review, $part, __(self::SUSPENDED_MESSAGE));
+                // Still pending: restoring the organisation sends it.
+                $this->setError($review, $part, self::SUSPENDED_MESSAGE);
             }
 
             return;

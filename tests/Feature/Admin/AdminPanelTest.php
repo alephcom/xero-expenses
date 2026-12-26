@@ -2,7 +2,9 @@
 
 namespace Tests\Feature\Admin;
 
+use App\Jobs\ExtractDocumentJob;
 use App\Jobs\ProcessInboundEmailJob;
+use App\Jobs\PushLineReviewToXeroJob;
 use App\Jobs\SyncXeroOrganisationJob;
 use App\Livewire\Admin\Access;
 use App\Livewire\Admin\Health;
@@ -13,10 +15,12 @@ use App\Models\AdminAuditEntry;
 use App\Models\AppSetting;
 use App\Models\InboundEmail;
 use App\Models\Invitation;
+use App\Models\LineReview;
 use App\Models\Organisation;
 use App\Models\SyncRun;
 use App\Models\User;
 use App\Support\SentryScrubber;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -25,6 +29,8 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Sentry\Event;
+use Sentry\EventHint;
+use Sentry\ExceptionDataBag;
 use Tests\TestCase;
 
 class AdminPanelTest extends TestCase
@@ -196,6 +202,82 @@ class AdminPanelTest extends TestCase
         $event->setRequest(['url' => 'https://app.test/invite/s3cret?code=abc', 'data' => ['amount' => 1], 'query_string' => 'code=abc']);
 
         $this->assertSame(['url' => 'https://app.test/invite/[removed]'], SentryScrubber::beforeSend($event)->getRequest());
+    }
+
+    public function test_health_counts_only_reviews_that_failed_to_send(): void
+    {
+        $org = $this->org(User::factory()->create());
+        $this->review($org, 'l1');
+        $page = Livewire::actingAs($this->admin())->test(Health::class)->assertDontSee('1 line change');
+
+        $this->review($org, 'l2', ['xero_push_error' => 'Nope']);
+        $page->call('$refresh')->assertSee('1 line change');
+    }
+
+    public function test_suspension_keeps_an_unsent_change_and_restoring_sends_it(): void
+    {
+        Queue::fake();
+        $org = $this->org(User::factory()->create());
+        $review = $this->review($org, 'l1', ['invoicing_push_pending_at' => now()]);
+        $org->forceFill(['suspended_at' => now()])->save();
+
+        app()->call([new PushLineReviewToXeroJob($org->id, 'spend', 'p1', 'l1'), 'handle']);
+        $this->assertNotNull($review->fresh()->invoicing_push_pending_at);
+
+        Livewire::actingAs($this->admin())->test(Organisations::class)->call('restore', $org->id);
+        Queue::assertPushed(PushLineReviewToXeroJob::class);
+    }
+
+    public function test_a_session_idle_through_a_suspension_stays_signed_out(): void
+    {
+        $user = User::factory()->create();
+        $page = Livewire::actingAs($this->admin())->test(Users::class);
+        $page->call('suspend', $user->id)->call('restore', $user->id);
+
+        $this->actingAs($user->fresh())->get(route('dashboard'))->assertRedirect(route('login'));
+        $this->actingAs($user->fresh())->withSession(['session_version' => 1])->get(route('dashboard'))->assertOk();
+    }
+
+    public function test_jobs_that_record_their_own_failure_cannot_be_replayed(): void
+    {
+        $uuid = (string) Str::uuid();
+        DB::table('failed_jobs')->insert([
+            'uuid' => $uuid, 'connection' => 'database', 'queue' => 'default', 'failed_at' => now(),
+            'payload' => json_encode(['displayName' => ExtractDocumentJob::class]), 'exception' => 'RuntimeException: x',
+        ]);
+
+        Livewire::actingAs($this->admin())->test(Health::class)
+            ->assertDontSee('retryJob')
+            ->call('retryJob', $uuid)
+            ->assertForbidden();
+    }
+
+    public function test_sentry_redacts_wrapped_database_errors_and_inbound_headers(): void
+    {
+        $query = new QueryException('sqlite', 'select * from x where email = ?', ['secret@example.com'], new \Exception('boom'));
+        $wrapper = new \RuntimeException($query->getMessage(), 0, $query);
+        $event = Event::createEvent();
+        $event->setExceptions([new ExceptionDataBag($wrapper), new ExceptionDataBag($query)]);
+        $event->setRequest(['headers' => ['X-Inbound-From' => ['secret@example.com'], 'Host' => ['app.test']]]);
+
+        $event = SentryScrubber::beforeSend($event, EventHint::fromArray(['exception' => $wrapper]));
+
+        foreach ($event->getExceptions() as $bag) {
+            $this->assertStringNotContainsString('secret@example.com', $bag->getValue());
+        }
+        $this->assertSame(['Host' => ['app.test']], $event->getRequest()['headers']);
+    }
+
+    /** @param  array<string, mixed>  $attributes */
+    private function review(Organisation $org, string $line, array $attributes = []): LineReview
+    {
+        $review = new LineReview;
+        $review->forceFill([
+            'organisation_id' => $org->id, 'source_kind' => 'spend', 'parent_transaction_id' => 'p1', 'line_item_id' => $line,
+            ...$attributes,
+        ])->save();
+
+        return $review;
     }
 
     private function admin(): User

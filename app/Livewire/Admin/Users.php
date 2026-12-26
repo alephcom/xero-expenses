@@ -2,11 +2,13 @@
 
 namespace App\Livewire\Admin;
 
+use App\Jobs\SyncXeroReviewerAccessJob;
 use App\Models\AdminAuditEntry;
 use App\Models\User;
+use App\Support\AssistantConnectionLock;
 use Illuminate\Contracts\View\View;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Laravel\Passport\Passport;
 use Livewire\WithPagination;
 
 class Users extends AdminPage
@@ -27,14 +29,26 @@ class Users extends AdminPage
         // So admins cannot lock themselves, or each other, out. Revoke admin first with users:admin.
         abort_if($user->is_admin, 403);
 
-        DB::transaction(function () use ($user): void {
-            $user->forceFill(['suspended_at' => now(), 'remember_token' => Str::random(60)])->save();
+        // Holding the clients' rows stops a token request already under way from storing new tokens
+        // after these are revoked.
+        $clientIds = $user->tokens()->pluck('client_id')
+            ->merge(Passport::authCode()->newQuery()->where('user_id', $user->id)->pluck('client_id'))
+            ->map(fn (mixed $id): string => (string) $id)
+            ->unique()->values()->all();
+
+        AssistantConnectionLock::hold($clientIds, function () use ($user): void {
+            $user->forceFill([
+                'suspended_at' => now(),
+                'remember_token' => Str::random(60),
+                // Signs out every session, including ones idle until after a restore.
+                'session_version' => $user->session_version + 1,
+            ])->save();
 
             // Disconnects their AI assistants. Restoring the user does not bring these back.
-            foreach ($user->tokens()->with('refreshToken')->get() as $token) {
-                $token->refreshToken?->revoke();
-                $token->revoke();
-            }
+            $tokenIds = $user->tokens()->pluck('id');
+            Passport::refreshToken()->newQuery()->whereIn('access_token_id', $tokenIds)->update(['revoked' => true]);
+            Passport::token()->newQuery()->whereKey($tokenIds)->update(['revoked' => true]);
+            Passport::authCode()->newQuery()->where('user_id', $user->id)->update(['revoked' => true]);
         });
 
         AdminAuditEntry::record('user.suspended', "Suspended the user {$user->email}.");
@@ -45,6 +59,8 @@ class Users extends AdminPage
     {
         $user = User::query()->whereNotNull('suspended_at')->findOrFail($id);
         $user->forceFill(['suspended_at' => null])->save();
+        // Their Xero-granted access may have changed while rechecks were skipped.
+        SyncXeroReviewerAccessJob::dispatch($user->id);
 
         AdminAuditEntry::record('user.restored', "Restored the user {$user->email}.");
         $this->successMessage = __(':name is restored.', ['name' => $user->email]);

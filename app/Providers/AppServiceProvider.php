@@ -62,6 +62,7 @@ class AppServiceProvider extends ServiceProvider
         Event::listen(Login::class, function (Login $event): void {
             if ($event->user instanceof User) {
                 $event->user->forceFill(['last_login_at' => now()])->saveQuietly();
+                session()->put('session_version', (int) $event->user->session_version);
             }
         });
 

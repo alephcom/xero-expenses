@@ -23,6 +23,7 @@ class Access extends AdminPage
 
     public function setOpenSignup(bool $open): void
     {
+        $this->resetMessages();
         AppSetting::setOpenSignup($open);
 
         AdminAuditEntry::record('signup.'.($open ? 'opened' : 'closed'), $open ? 'Turned open sign-up on.' : 'Turned open sign-up off.');
@@ -31,7 +32,7 @@ class Access extends AdminPage
 
     public function invite(): void
     {
-        $this->successMessage = null;
+        $this->resetMessages();
         $this->email = mb_strtolower(trim($this->email));
         $this->validate([
             'email' => ['required', 'email', 'max:255'],
@@ -71,6 +72,7 @@ class Access extends AdminPage
     /** Only new-customer invitations: organisation admins manage their own. */
     public function resend(int $id): void
     {
+        $this->resetMessages();
         $invitation = $this->newCustomerInvitation($id);
         /** @var User $admin */
         $admin = auth()->user();
@@ -85,6 +87,7 @@ class Access extends AdminPage
 
     public function revoke(int $id): void
     {
+        $this->resetMessages();
         $invitation = $this->newCustomerInvitation($id);
         $invitation->delete();
 
@@ -99,6 +102,12 @@ class Access extends AdminPage
             'organisations' => Organisation::query()->whereNull('suspended_at')->orderBy('name')->get(),
             'invitations' => Invitation::query()->whereNull('organisation_id')->whereNull('accepted_at')->latest('id')->get(),
         ]);
+    }
+
+    private function resetMessages(): void
+    {
+        $this->successMessage = null;
+        $this->resetErrorBag();
     }
 
     private function newCustomerInvitation(int $id): Invitation
