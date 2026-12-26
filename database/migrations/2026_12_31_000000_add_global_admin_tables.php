@@ -27,6 +27,8 @@ return new class extends Migration
             $table->timestamp('suspended_at')->nullable();
             $table->timestamp('last_login_at')->nullable();
             $table->unsignedInteger('session_version')->default(0);
+            // Invited as a new customer and yet to connect their own organisation.
+            $table->boolean('awaiting_own_organisation')->default(false);
         });
 
         Schema::table('organisations', function (Blueprint $table): void {
@@ -46,7 +48,7 @@ return new class extends Migration
             $table->unsignedBigInteger('organisation_id')->nullable(false)->change();
         });
         Schema::table('organisations', fn (Blueprint $table) => $table->dropColumn('suspended_at'));
-        Schema::table('users', fn (Blueprint $table) => $table->dropColumn(['suspended_at', 'last_login_at', 'session_version']));
+        Schema::table('users', fn (Blueprint $table) => $table->dropColumn(['suspended_at', 'last_login_at', 'session_version', 'awaiting_own_organisation']));
         Schema::dropIfExists('admin_audit_entries');
         Schema::dropIfExists('app_settings');
     }

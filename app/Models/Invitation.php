@@ -101,7 +101,10 @@ class Invitation extends Model
     public function acceptFor(User $user): void
     {
         if ($this->organisation_id === null) {
-            $this->forceFill(['accepted_at' => now()])->save();
+            DB::transaction(function () use ($user): void {
+                $user->forceFill(['awaiting_own_organisation' => true])->save();
+                $this->forceFill(['accepted_at' => now()])->save();
+            });
 
             return;
         }

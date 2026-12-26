@@ -102,6 +102,31 @@ class AdminPanelTest extends TestCase
         $this->assertTrue($customer->canConnectXero());
     }
 
+    public function test_a_new_customer_can_connect_xero_despite_being_a_reviewer_elsewhere(): void
+    {
+        $customer = User::factory()->create();
+        $plain = Invitation::issue(null, $customer->email, 'reviewer', $this->admin());
+        Invitation::findValidByPlainToken($plain)->acceptFor($customer);
+
+        $elsewhere = $this->org(User::factory()->create());
+        $elsewhere->users()->attach($customer->id, ['role' => 'reviewer']);
+
+        $this->assertTrue($customer->fresh()->canConnectXero());
+        $this->actingAs($customer->fresh())->get(route('dashboard'))->assertSee('Connect Xero');
+
+        Http::fake([
+            'identity.xero.com/*' => Http::response(['access_token' => 'a', 'refresh_token' => 'r', 'expires_in' => 1800]),
+            'api.xero.com/connections' => Http::response([['tenantType' => 'ORGANISATION', 'tenantId' => (string) Str::uuid(), 'tenantName' => 'Own Ltd']]),
+        ]);
+        $this->actingAs($customer->fresh())
+            ->withSession(['xero_oauth_state' => 's', 'xero_oauth_user_id' => $customer->id])
+            ->get(route('xero.callback', ['code' => 'c', 'state' => 's']))
+            ->assertRedirect(route('dashboard'));
+
+        $this->assertFalse($customer->fresh()->awaiting_own_organisation);
+        $this->assertTrue($customer->fresh()->canConnectXero());
+    }
+
     public function test_suspending_an_organisation_removes_access_until_restored(): void
     {
         $member = User::factory()->create();

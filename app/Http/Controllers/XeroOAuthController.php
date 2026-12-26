@@ -76,6 +76,7 @@ class XeroOAuthController extends Controller
 
             if ($org->wasRecentlyCreated) {
                 $linked = true;
+                $user->forceFill(['awaiting_own_organisation' => false])->save();
                 $org->users()->syncWithoutDetaching([
                     $user->id => ['role' => OrganisationRole::Admin->value, 'source' => OrganisationMembershipSource::XeroConnect->value],
                 ]);
