@@ -238,6 +238,20 @@ class AdminPanelTest extends TestCase
         $this->actingAs($user->fresh())->withSession(['session_version' => 1])->get(route('dashboard'))->assertOk();
     }
 
+    public function test_restoring_revokes_a_code_that_slipped_in_during_suspension(): void
+    {
+        $user = User::factory()->create();
+        $page = Livewire::actingAs($this->admin())->test(Users::class)->call('suspend', $user->id);
+        DB::table('oauth_auth_codes')->insert([
+            'id' => Str::random(80), 'user_id' => $user->id, 'client_id' => (string) Str::uuid(),
+            'revoked' => false, 'expires_at' => now()->addMinutes(10),
+        ]);
+
+        $page->call('restore', $user->id);
+
+        $this->assertSame(0, DB::table('oauth_auth_codes')->where('revoked', false)->count());
+    }
+
     public function test_jobs_that_record_their_own_failure_cannot_be_replayed(): void
     {
         $uuid = (string) Str::uuid();

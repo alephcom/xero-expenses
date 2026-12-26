@@ -7,6 +7,7 @@ use App\Models\AdminAuditEntry;
 use App\Models\User;
 use App\Support\AssistantConnectionLock;
 use Illuminate\Contracts\View\View;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Laravel\Passport\Passport;
 use Livewire\WithPagination;
@@ -44,11 +45,7 @@ class Users extends AdminPage
                 'session_version' => $user->session_version + 1,
             ])->save();
 
-            // Disconnects their AI assistants. Restoring the user does not bring these back.
-            $tokenIds = $user->tokens()->pluck('id');
-            Passport::refreshToken()->newQuery()->whereIn('access_token_id', $tokenIds)->update(['revoked' => true]);
-            Passport::token()->newQuery()->whereKey($tokenIds)->update(['revoked' => true]);
-            Passport::authCode()->newQuery()->where('user_id', $user->id)->update(['revoked' => true]);
+            $this->disconnectAssistants($user);
         });
 
         AdminAuditEntry::record('user.suspended', "Suspended the user {$user->email}.");
@@ -58,12 +55,25 @@ class Users extends AdminPage
     public function restore(int $id): void
     {
         $user = User::query()->whereNotNull('suspended_at')->findOrFail($id);
-        $user->forceFill(['suspended_at' => null])->save();
+        DB::transaction(function () use ($user): void {
+            // Again: an approval already under way when they were suspended can have added a code since.
+            $this->disconnectAssistants($user);
+            $user->forceFill(['suspended_at' => null])->save();
+        });
         // Their Xero-granted access may have changed while rechecks were skipped.
         SyncXeroReviewerAccessJob::dispatch($user->id);
 
         AdminAuditEntry::record('user.restored', "Restored the user {$user->email}.");
         $this->successMessage = __(':name is restored.', ['name' => $user->email]);
+    }
+
+    /** Restoring a user does not bring these back. */
+    private function disconnectAssistants(User $user): void
+    {
+        $tokenIds = $user->tokens()->pluck('id');
+        Passport::refreshToken()->newQuery()->whereIn('access_token_id', $tokenIds)->update(['revoked' => true]);
+        Passport::token()->newQuery()->whereKey($tokenIds)->update(['revoked' => true]);
+        Passport::authCode()->newQuery()->where('user_id', $user->id)->update(['revoked' => true]);
     }
 
     public function render(): View
