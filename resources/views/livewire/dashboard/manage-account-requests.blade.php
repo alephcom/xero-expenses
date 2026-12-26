@@ -3,7 +3,7 @@
         <header class="space-y-1">
             <h3 class="text-lg font-medium text-gray-900">{{ __('Account requests') }}</h3>
             <p class="text-sm text-gray-600">
-                {{ __('People who asked for access from the public form. Approving sends an invitation email for the organisation you choose; they must sign in with Xero using that address.') }}
+                {{ __('People who asked for access from the public form. Approving sends an invitation email, as a new customer or into an organisation you choose; they must sign in with Xero using that address.') }}
             </p>
         </header>
 
@@ -15,10 +15,6 @@
 
         <x-input-error :messages="$errors->get('requests')" class="mt-4" />
 
-        @if ($organisations->isEmpty() && $requests->isNotEmpty())
-            <p class="mt-4 text-sm text-gray-500">{{ __('Connect an organisation before approving; requests are approved into an organisation. You can still decline.') }}</p>
-        @endif
-
         @if ($requests->isEmpty())
             <p class="mt-4 text-sm text-gray-500">{{ __('No pending requests.') }}</p>
         @else
@@ -26,7 +22,7 @@
                 @foreach ($requests as $accountRequest)
                     <li
                         wire:key="account-request-{{ $accountRequest->id }}"
-                        x-data="{ org: '{{ $organisations->first()?->id }}', role: 'reviewer' }"
+                        x-data="{ org: 'new', role: 'reviewer' }"
                         class="flex flex-col gap-3 px-4 py-3"
                     >
                         <div class="min-w-0 text-sm">
@@ -44,20 +40,19 @@
                         </div>
 
                         <div class="flex flex-wrap items-center gap-2">
-                            @if ($organisations->isNotEmpty())
                             <select x-model="org" class="border-gray-300 focus:border-indigo-500 focus:ring-indigo-500 rounded-md shadow-sm text-sm" aria-label="{{ __('Organisation') }}">
+                                <option value="new">{{ __('New customer (own organisation)') }}</option>
                                 @foreach ($organisations as $org)
                                     <option value="{{ $org->id }}">{{ $org->name }}</option>
                                 @endforeach
                             </select>
-                            <select x-model="role" class="border-gray-300 focus:border-indigo-500 focus:ring-indigo-500 rounded-md shadow-sm text-sm" aria-label="{{ __('Access level') }}">
+                            <select x-model="role" x-show="org !== 'new'" class="border-gray-300 focus:border-indigo-500 focus:ring-indigo-500 rounded-md shadow-sm text-sm" aria-label="{{ __('Access level') }}">
                                 <option value="reviewer">{{ __('Reviewer') }}</option>
                                 <option value="admin">{{ __('Admin') }}</option>
                             </select>
                             <x-primary-button type="button" x-on:click="$wire.approve({{ $accountRequest->id }}, org, role)">
                                 {{ __('Approve & invite') }}
                             </x-primary-button>
-                            @endif
                             <x-secondary-button
                                 type="button"
                                 wire:click="decline({{ $accountRequest->id }})"

@@ -3,6 +3,7 @@
 namespace App\Livewire\Dashboard;
 
 use App\Models\AccountRequest;
+use App\Models\AdminAuditEntry;
 use App\Models\Invitation;
 use App\Models\Organisation;
 use App\Models\User;
@@ -30,7 +31,7 @@ class ManageAccountRequests extends Component
 
         return view('livewire.dashboard.manage-account-requests', [
             'allowed' => $allowed,
-            'organisations' => $allowed ? Organisation::query()->orderBy('name')->get() : collect(),
+            'organisations' => $allowed ? Organisation::query()->whereNull('suspended_at')->orderBy('name')->get() : collect(),
             'requests' => $allowed ? AccountRequest::query()->pending()->oldest()->get() : collect(),
         ]);
     }
@@ -43,8 +44,10 @@ class ManageAccountRequests extends Component
             return;
         }
 
-        $organisation = Organisation::query()->find((int) $organisationId);
-        if ($organisation === null) {
+        // "new" invites a new customer, who connects their own Xero organisation.
+        $isNewCustomer = $organisationId === 'new';
+        $organisation = $isNewCustomer ? null : Organisation::query()->whereNull('suspended_at')->find((int) $organisationId);
+        if (! $isNewCustomer && $organisation === null) {
             $this->addError('requests', __('Choose an organisation.'));
 
             return;
@@ -57,7 +60,13 @@ class ManageAccountRequests extends Component
             return;
         }
 
-        $already = $organisation->users()
+        if ($isNewCustomer && User::query()->whereRaw('LOWER(email) = ?', [strtolower($accountRequest->email)])->exists()) {
+            $this->addError('requests', __(':email already has an account.', ['email' => $accountRequest->email]));
+
+            return;
+        }
+
+        $already = $organisation?->users()
             ->whereRaw('LOWER(users.email) = ?', [strtolower($accountRequest->email)])
             ->exists();
         if ($already) {
@@ -105,6 +114,7 @@ class ManageAccountRequests extends Component
             return;
         }
 
+        AdminAuditEntry::record('request.approved', "Approved the access request from {$accountRequest->email} (".($organisation?->name ?? 'new customer').').');
         $this->successMessage = __('Invitation sent to :email.', ['email' => $accountRequest->email]);
     }
 
@@ -123,6 +133,7 @@ class ManageAccountRequests extends Component
         $user = auth()->user();
 
         if ($accountRequest->markHandled('declined', $user)) {
+            AdminAuditEntry::record('request.declined', "Declined the access request from {$accountRequest->email}.");
             $this->successMessage = __('Request declined.');
         }
     }

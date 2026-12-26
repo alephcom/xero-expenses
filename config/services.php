@@ -63,6 +63,9 @@ return [
         'verify_url' => 'https://challenges.cloudflare.com/turnstile/v0/siteverify',
     ],
 
+    /** Linked from the admin area's health page. */
+    'sentry_dashboard_url' => env('SENTRY_DASHBOARD_URL'),
+
     'xero' => [
         'client_id' => env('XERO_CLIENT_ID'),
         'client_secret' => env('XERO_CLIENT_SECRET'),

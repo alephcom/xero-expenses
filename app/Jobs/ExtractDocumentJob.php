@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Models\Document;
 use App\Models\DocumentExtraction;
+use App\Models\Organisation;
 use App\Services\Documents\DocumentFields;
 use App\Services\Documents\Extraction\DocumentExtractor;
 use App\Services\Documents\Extraction\ExtractionException;
@@ -49,6 +50,12 @@ class ExtractDocumentJob implements ShouldQueue
 
         // Deleted, already read, or marked failed while waiting: the Retry button queues a fresh job.
         if ($document === null || ! in_array($document->status, Document::PENDING_STATUSES, true)) {
+            return;
+        }
+
+        if (Organisation::query()->find($this->organisationId)?->isSuspended()) {
+            $document->update(['status' => Document::STATUS_FAILED, 'failure_message' => __('This organisation is suspended, so the document was not read.')]);
+
             return;
         }
 

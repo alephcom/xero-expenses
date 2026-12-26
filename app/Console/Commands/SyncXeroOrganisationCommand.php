@@ -6,6 +6,7 @@ use App\Exceptions\XeroReauthorizationRequiredException;
 use App\Jobs\Middleware\XeroOrganisationLock;
 use App\Jobs\SyncXeroOrganisationJob;
 use App\Models\Organisation;
+use App\Models\User;
 use App\Services\Xero\XeroSyncService;
 use App\Support\OrganisationContext;
 use Carbon\Carbon;
@@ -37,6 +38,12 @@ class SyncXeroOrganisationCommand extends Command
 
         if (! $organisation->users()->where('users.id', $actingUserId)->exists()) {
             $this->components->error('That user is not a member of this organisation.');
+
+            return self::FAILURE;
+        }
+
+        if ($organisation->isSuspended() || User::query()->find($actingUserId)?->isSuspended()) {
+            $this->components->error('This organisation or user is suspended.');
 
             return self::FAILURE;
         }

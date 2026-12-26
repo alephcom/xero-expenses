@@ -50,6 +50,12 @@ class AttachDocumentJob implements ShouldQueue
             return;
         }
 
+        if ($organisation->isSuspended()) {
+            $this->recordFailure($publication, __('This organisation is suspended, so nothing was sent to Xero.'));
+
+            return;
+        }
+
         try {
             $attachmentId = $attacher->attach($organisation, $publication);
         } catch (PublishException|XeroReauthorizationRequiredException $e) {

@@ -31,6 +31,7 @@ class Organisation extends Model
         return [
             'last_synced_at' => 'datetime',
             'mcp_access' => McpAccess::class,
+            'suspended_at' => 'datetime',
         ];
     }
 
@@ -61,6 +62,11 @@ class Organisation extends Model
         }
 
         return $this->public_id;
+    }
+
+    public function isSuspended(): bool
+    {
+        return $this->suspended_at !== null;
     }
 
     public function users(): BelongsToMany

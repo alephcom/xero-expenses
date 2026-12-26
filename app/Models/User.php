@@ -28,10 +28,18 @@ class User extends Authenticatable implements OAuthenticatable
     protected function casts(): array
     {
         return [
+            'awaiting_own_organisation' => 'boolean',
             'email_verified_at' => 'datetime',
             'is_admin' => 'boolean',
+            'last_login_at' => 'datetime',
+            'suspended_at' => 'datetime',
             'password' => 'hashed',
         ];
+    }
+
+    public function isSuspended(): bool
+    {
+        return $this->suspended_at !== null;
     }
 
     public function organisations(): BelongsToMany
@@ -58,7 +66,9 @@ class User extends Authenticatable implements OAuthenticatable
 
     public function canConnectXero(): bool
     {
-        return $this->organisations()->doesntExist()
+        // A new customer keeps this even if Xero has made them a reviewer somewhere else meanwhile.
+        return $this->awaiting_own_organisation
+            || $this->organisations()->doesntExist()
             || $this->organisations()->wherePivot('role', OrganisationRole::Admin->value)->exists();
     }
 }

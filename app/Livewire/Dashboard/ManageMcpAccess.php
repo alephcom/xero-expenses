@@ -68,6 +68,7 @@ class ManageMcpAccess extends Component
 
         return $user->organisations()
             ->wherePivot('role', OrganisationRole::Admin->value)
+            ->whereNull('organisations.suspended_at')
             ->orderBy('name')
             ->get();
     }

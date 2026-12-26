@@ -28,6 +28,8 @@ class PushLineReviewToXeroJob implements ShouldQueue
 
     public const GAVE_UP_MESSAGE = 'This change could not be sent to Xero in time. Save it again to retry.';
 
+    public const SUSPENDED_MESSAGE = 'This organisation is suspended, so the change was not sent to Xero.';
+
     /**
      * A real property default (not a promoted constructor parameter) so jobs queued before this property
      * existed, which unserialize without running the constructor, still read 0.
@@ -82,6 +84,18 @@ class PushLineReviewToXeroJob implements ShouldQueue
     {
         $organisation = Organisation::query()->find($this->organisationId);
         if ($organisation === null) {
+            return;
+        }
+
+        if ($organisation->isSuspended()) {
+            foreach (LineReviewPush::parts($this->only) as $part) {
+                if (($review = $this->review()) === null) {
+                    return;
+                }
+                // Still pending: restoring the organisation sends it.
+                $this->setError($review, $part, self::SUSPENDED_MESSAGE);
+            }
+
             return;
         }
 

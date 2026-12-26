@@ -69,6 +69,7 @@ class ManageOrganisationTeam extends Component
 
         return $user->organisations()
             ->wherePivot('role', OrganisationRole::Admin->value)
+            ->whereNull('organisations.suspended_at')
             ->orderBy('name')
             ->get();
     }
@@ -86,7 +87,7 @@ class ManageOrganisationTeam extends Component
 
         /** @var User $user */
         $user = auth()->user();
-        if (! $user->isOrganisationAdmin($org)) {
+        if (! $user->isOrganisationAdmin($org) || $org->isSuspended()) {
             return null;
         }
 

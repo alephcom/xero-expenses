@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Admin area** (`/admin`, global admins): customer and user counts, suspend and restore, open sign-up switch, invitations for new customers, access requests (moved from the dashboard), a health page with retries, and an activity log. Run `php artisan migrate` when deploying.
+- **Error tracking:** set `SENTRY_LARAVEL_DSN` to send errors to Sentry.
+
 ### Changed
 
 - **Expenses and receipts are one workspace:** The expense list has one row per purchase with its lines underneath and a Receipt column. Opening a purchase shows its receipt and line settings beside the list. The Documents page is now the **Unmatched receipts** tab. **Attach** replaces the separate "Mark as ready" then "Attach" steps. You can add a receipt from a purchase, search for a purchase to match by hand, and reject a suggestion with **Not this one**. Run `php artisan migrate` when deploying.

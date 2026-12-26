@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
 use App\Jobs\SyncXeroReviewerAccessJob;
+use App\Models\AppSetting;
 use App\Models\Invitation;
 use App\Models\User;
 use App\Services\Xero\XeroSsoService;
@@ -70,6 +71,12 @@ class XeroSsoController extends Controller
             }
         }
 
+        if ($user?->isSuspended()) {
+            $request->session()->forget('post_sso_invitation_plain');
+
+            return redirect()->route('login')->withErrors(['xero' => __('Your access has been suspended.')]);
+        }
+
         if ($user === null) {
             if (! $this->canProvisionNewUserViaSso($request, $claims['email'])) {
                 return redirect()->route('login')->withErrors([
@@ -126,9 +133,9 @@ class XeroSsoController extends Controller
 
     private function canProvisionNewUserViaSso(Request $request, string $email): bool
     {
-        if (config('services.xero.allow_open_signup')) {
+        if (AppSetting::openSignup()) {
             // Logged per sign-up rather than at boot, which would repeat on every request.
-            Log::warning('Account created via open Xero sign-up (XERO_ALLOW_OPEN_SIGNUP is enabled).');
+            Log::warning('Account created via open Xero sign-up.');
 
             return true;
         }
@@ -180,6 +187,8 @@ class XeroSsoController extends Controller
 
         return redirect()
             ->route('dashboard')
-            ->with('status', __('You joined :org.', ['org' => $invitation->organisation->name]));
+            ->with('status', $invitation->organisation === null
+                ? __('Your account is ready. Connect Xero to add your organisation.')
+                : __('You joined :org.', ['org' => $invitation->organisation->name]));
     }
 }

@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\RecheckXeroAccessForMcp;
+use App\Http\Middleware\RejectSuspendedUser;
 use App\Mcp\Servers\ExpenseReviewServer;
 use Illuminate\Support\Facades\Route;
 use Laravel\Mcp\Facades\Mcp;
@@ -21,6 +22,7 @@ Mcp::web('/mcp', ExpenseReviewServer::class)
         'auth:api',
         CheckToken::using(Registrar::OAUTH_SCOPE),
         'throttle:120,1',
+        RejectSuspendedUser::class,
         RecheckXeroAccessForMcp::class,
     ])
     ->name('mcp');
