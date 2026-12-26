@@ -1,6 +1,6 @@
 @extends('layouts.marketing', ['centerMain' => true])
 
-@section('meta_description', __('Connect Xero, sync spend and bills, and review expense lines with your team—sign in with Xero, no separate passwords.'))
+@section('meta_description', __('Review Xero expenses with your team, match receipts to purchases automatically, and work through both with Claude.'))
 
 @section('content')
     <div
@@ -17,7 +17,7 @@
             {{ __('Review expenses your whole team can trust') }}
         </h1>
         <p class="mt-6 max-w-2xl text-base leading-relaxed text-champagne/75">
-            {{ __('Pull bank spend and accounts-payable lines from Xero, keep reviews and notes in one place, and jump back to Xero when you need the source transaction. Admins connect organisations; everyone else joins by invitation.') }}
+            {{ __('Pull bank spend and accounts-payable lines from Xero, match receipts to purchases, keep reviews and notes in one place, and jump back to Xero when you need the source transaction. Admins connect organisations; everyone else joins by invitation.') }}
         </p>
 
         <div
@@ -32,7 +32,10 @@
             >{{ __('Roles & invitations') }}</span>
             <span
                 class="rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-champagne/70"
-            >{{ __('Queued sync') }}</span>
+            >{{ __('Receipt matching') }}</span>
+            <span
+                class="rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-champagne/70"
+            >{{ __('Works with Claude') }}</span>
         </div>
 
         <ul
@@ -58,11 +61,7 @@
             </li>
         </ul>
 
-        <p class="mt-10 border-t border-white/10 pt-8 text-sm text-champagne/50">
-            {{ __('You will need Xero API credentials and a matching redirect URI in your environment before connecting tenants.') }}
-        </p>
-
-        <div class="mt-8 flex flex-wrap items-center gap-4">
+        <div class="mt-10 flex flex-wrap items-center gap-4 border-t border-white/10 pt-8">
             @auth
                 <a
                     href="{{ url('/dashboard') }}"
@@ -79,5 +78,78 @@
                 </a>
             @endauth
         </div>
+    </div>
+
+    <div class="mt-8 grid animate-luxury-reveal gap-8 lg:grid-cols-2 [animation-delay:160ms] [animation-fill-mode:both]">
+        <section
+            aria-labelledby="receipts"
+            class="flex flex-col rounded-2xl border border-white/[0.08] bg-white/[0.04] p-8 backdrop-blur-xl sm:p-10 lg:rounded-3xl"
+        >
+            <p class="text-[0.65rem] font-semibold uppercase tracking-[0.35em] text-gold-bright/90">
+                {{ __('Receipts') }}
+            </p>
+            <h2 id="receipts" class="mt-4 font-display text-2xl font-medium leading-tight text-champagne sm:text-3xl">
+                {{ __('Every receipt on the right purchase') }}
+            </h2>
+            <p class="mt-4 text-sm leading-relaxed text-champagne/75">
+                {{ __('Upload a receipt or forward it by email. The app reads it and finds the purchase it belongs to.') }}
+            </p>
+            <ul class="mb-8 mt-6 space-y-3 text-sm leading-relaxed text-champagne/70">
+                <li class="flex gap-3">
+                    <span class="text-gold" aria-hidden="true">&ndash;</span>
+                    <span>{{ __('Reads the supplier, date, taxes, total and line items from PDFs and photos.') }}</span>
+                </li>
+                <li class="flex gap-3">
+                    <span class="text-gold" aria-hidden="true">&ndash;</span>
+                    <span>{{ __('Suggests the matching spend or bill by amount, supplier, date and invoice number.') }}</span>
+                </li>
+                <li class="flex gap-3">
+                    <span class="text-gold" aria-hidden="true">&ndash;</span>
+                    <span>{{ __('Warns about possible duplicates and totals that don’t add up.') }}</span>
+                </li>
+                <li class="flex gap-3">
+                    <span class="text-gold" aria-hidden="true">&ndash;</span>
+                    <span>{{ __('Shows which purchases still have no receipt.') }}</span>
+                </li>
+            </ul>
+            <p class="mt-auto border-t border-white/10 pt-6 text-sm leading-relaxed text-champagne/60">
+                {{ __('The app never attaches a receipt in Xero on its own.') }}
+            </p>
+        </section>
+        <section
+            aria-labelledby="assistant"
+            class="flex flex-col rounded-2xl border border-white/[0.08] bg-white/[0.04] p-8 backdrop-blur-xl sm:p-10 lg:rounded-3xl"
+        >
+            <p class="text-[0.65rem] font-semibold uppercase tracking-[0.35em] text-gold-bright/90">
+                {{ __('Claude') }}
+            </p>
+            <h2 id="assistant" class="mt-4 font-display text-2xl font-medium leading-tight text-champagne sm:text-3xl">
+                {{ __('Ask Claude to do the legwork') }}
+            </h2>
+            <p class="mt-4 text-sm leading-relaxed text-champagne/75">
+                {{ __('Connect Claude to your expenses through a secure connector (MCP), then ask in plain language.') }}
+            </p>
+            <ul class="mb-8 mt-6 space-y-3 text-sm leading-relaxed text-champagne/70">
+                <li class="flex gap-3">
+                    <span class="text-gold" aria-hidden="true">&ndash;</span>
+                    <span>{{ __('Search expenses, get totals and work through a month-end review.') }}</span>
+                </li>
+                <li class="flex gap-3">
+                    <span class="text-gold" aria-hidden="true">&ndash;</span>
+                    <span>{{ __('Find missing receipts. With your email connected to Claude too, it can look for them there.') }}</span>
+                </li>
+                <li class="flex gap-3">
+                    <span class="text-gold" aria-hidden="true">&ndash;</span>
+                    <span>{{ __('Mark lines as reviewed, add notes, flag costs to invoice and attach receipts.') }}</span>
+                </li>
+                <li class="flex gap-3">
+                    <span class="text-gold" aria-hidden="true">&ndash;</span>
+                    <span>{{ __('Changes sent to Xero are previewed first.') }}</span>
+                </li>
+            </ul>
+            <p class="mt-auto border-t border-white/10 pt-6 text-sm leading-relaxed text-champagne/60">
+                {{ __('Off until an admin turns it on, with a choice of read-only or full access. Requires a Claude Team plan set not to train on your data.') }}
+            </p>
+        </section>
     </div>
 @endsection
