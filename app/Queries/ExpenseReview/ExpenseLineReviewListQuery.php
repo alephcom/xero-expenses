@@ -58,6 +58,68 @@ class ExpenseLineReviewListQuery
     }
 
     /**
+     * One row per purchase (spend money transaction or bill) that has at least one matching line.
+     */
+    public function paginatePurchases(ExpenseLineReviewListCriteria $criteria, int $perPage = 25): LengthAwarePaginator
+    {
+        $direction = $this->sortDirectionSql($criteria->sortDirection);
+        $aggregate = $direction === 'asc' ? 'MIN' : 'MAX';
+        $sort = $criteria->sortColumn === 'line_amount'
+            ? 'COALESCE(MAX(xt.total), SUM(el.line_amount))'
+            : $aggregate.'('.$this->sortSqlColumn($criteria->sortColumn).')';
+
+        return $this->withTransaction($this->baseQuery($criteria))
+            ->groupBy('el.source_kind', 'el.parent_transaction_id')
+            ->selectRaw('el.source_kind, el.parent_transaction_id, MIN(el.occurred_on) as occurred_on,
+                COALESCE(MAX(xt.total), SUM(el.line_amount)) as total, COUNT(*) as line_count,
+                MAX(el.currency_code) as currency_code, MAX(el.parent_reference) as parent_reference,
+                MAX(xc_parent.name) as contact_name,
+                MAX(CASE WHEN xt.has_attachments THEN 1 ELSE 0 END) as has_file')
+            ->orderByRaw($sort.' '.$direction)
+            ->orderBy('el.parent_transaction_id')
+            ->orderBy('el.source_kind')
+            ->paginate($perPage);
+    }
+
+    /**
+     * The matching lines of the given purchases, in the order the list is sorted.
+     *
+     * @param  list<string>  $transactionIds
+     * @return Collection<int, object>
+     */
+    public function linesOfPurchases(ExpenseLineReviewListCriteria $criteria, array $transactionIds): Collection
+    {
+        return $this->selectRows($this->baseQuery($criteria))
+            ->whereIn('el.parent_transaction_id', $transactionIds)
+            ->orderBy($this->sortSqlColumn($criteria->sortColumn), $this->sortDirectionSql($criteria->sortDirection))
+            // Synced lines are inserted in the order Xero lists them.
+            ->orderBy('el.id')
+            ->get();
+    }
+
+    /**
+     * Every line of one purchase, whatever the filters.
+     *
+     * @return Collection<int, object>
+     */
+    public function linesOfPurchase(int $organisationId, string $sourceKind, string $transactionId): Collection
+    {
+        return $this->selectRows($this->joinedQuery($organisationId))
+            ->where('el.source_kind', $sourceKind)
+            ->where('el.parent_transaction_id', $transactionId)
+            ->orderBy('el.id')
+            ->get();
+    }
+
+    private function withTransaction(Builder $query): Builder
+    {
+        return $query->leftJoin('xero_transactions as xt', function ($join): void {
+            $join->on('xt.organisation_id', '=', 'el.organisation_id')
+                ->on('xt.xero_transaction_id', '=', 'el.parent_transaction_id');
+        });
+    }
+
+    /**
      * The same rows as {@see self::paginate()} for specific lines, whatever their date.
      *
      * @param  list<ExpenseLineKey>  $lines
@@ -155,6 +217,26 @@ class ExpenseLineReviewListQuery
             $query->where(function ($q): void {
                 $q->whereNull('lr.id')->orWhere('lr.is_reviewed', false);
             });
+        }
+
+        if ($c->onlyTransactions !== null) {
+            $query->whereIn('el.parent_transaction_id', $c->onlyTransactions);
+        }
+
+        if ($c->exceptTransactions !== []) {
+            $query->whereNotIn('el.parent_transaction_id', $c->exceptTransactions);
+        }
+
+        if ($c->hasFileInXero !== null) {
+            $withFile = fn ($q) => $q->select('xf.xero_transaction_id')->from('xero_transactions as xf')
+                ->where('xf.organisation_id', $c->organisationId)->where('xf.has_attachments', true);
+
+            if ($c->hasFileInXero) {
+                $query->where(fn ($q) => $q->whereIn('el.parent_transaction_id', $withFile)
+                    ->orWhereIn('el.parent_transaction_id', $c->alsoTransactions));
+            } else {
+                $query->whereNotIn('el.parent_transaction_id', $withFile);
+            }
         }
 
         if ($c->search !== '') {

@@ -4,17 +4,27 @@ namespace App\Livewire\Org;
 
 use App\Models\Document;
 use App\Models\DocumentExtraction;
+use App\Models\DocumentMatchDismissal;
 use App\Models\Organisation;
+use App\Models\XeroContact;
+use App\Models\XeroPublication;
+use App\Models\XeroTransaction;
 use App\Services\Documents\DocumentEditor;
 use App\Services\Documents\DocumentFields;
 use App\Services\Documents\DuplicateFinder;
 use App\Services\Documents\Extraction\DocumentExtractor;
 use App\Services\Documents\Extraction\NumberChecks;
 use App\Services\Documents\Extraction\QueueExtraction;
+use App\Services\Documents\Matching\MatchCandidate;
+use App\Services\Documents\Matching\TransactionMatcher;
+use App\Services\Documents\Publishing\ApproveAttachment;
+use App\Services\Documents\Publishing\PublishException;
 use App\Services\Documents\StaleDocumentException;
 use App\Support\OrganisationContext;
+use App\Support\TextSearch;
 use Closure;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Layout;
@@ -53,8 +63,17 @@ class DocumentReview extends Component
 
     public ?string $notice = null;
 
-    public function mount(Organisation $organisation, string $document): void
+    public ?string $problem = null;
+
+    /** The purchase the panel was opened from, to attach to. */
+    #[Locked]
+    public ?string $target = null;
+
+    public string $purchaseSearch = '';
+
+    public function mount(Organisation $organisation, string $document, ?string $target = null): void
     {
+        $this->target = $target;
         $this->authorize('view', $organisation);
         OrganisationContext::set($organisation->id);
         $this->organisation = $organisation;
@@ -76,7 +95,7 @@ class DocumentReview extends Component
     /** Anything changed on the form needs its warnings looked at again. */
     public function updated(string $property): void
     {
-        if ($property !== 'accept') {
+        if (! in_array($property, ['accept', 'purchaseSearch'], true)) {
             $this->accept = false;
             $this->notice = null;
         }
@@ -87,7 +106,74 @@ class DocumentReview extends Component
     {
         if (! in_array($this->document()->status, Document::PENDING_STATUSES, true)) {
             $this->load();
+            $this->dispatch('receipts-changed');
         }
+    }
+
+    /** Polled while the file is on its way to Xero. */
+    public function refreshAttaching(): void
+    {
+        if ($this->publication($this->document())?->status !== XeroPublication::STATUS_PENDING) {
+            $this->dispatch('receipts-changed');
+        }
+    }
+
+    /**
+     * Mark the document as ready, if it is not already, and attach it: one confirmation by the person.
+     * Missing values or unconfirmed warnings stop it before anything is approved.
+     */
+    public function attach(string $transactionId, ApproveAttachment $approve): void
+    {
+        $this->authorize('manageDocuments', $this->organisation);
+        $this->problem = null;
+        $document = $this->document();
+
+        if ($document->status !== Document::STATUS_READY || $this->hasUnsavedChanges($document)) {
+            app()->call([$this, 'markReady']);
+            $document = $this->document();
+
+            if ($document->status !== Document::STATUS_READY) {
+                return;
+            }
+        }
+
+        try {
+            $approve($document, $transactionId, $this->revision, auth()->user());
+        } catch (PublishException $e) {
+            $this->problem = $e->getMessage();
+
+            return;
+        }
+
+        $this->notice = null;
+        $this->dispatch('receipts-changed');
+    }
+
+    /** "Not this one": stop suggesting a purchase for this document. */
+    public function dismiss(string $transactionId): void
+    {
+        $this->authorize('manageDocuments', $this->organisation);
+        $document = $this->document();
+
+        $exists = XeroTransaction::withoutGlobalScopes()
+            ->where('organisation_id', $this->organisation->id)
+            ->where('xero_transaction_id', $transactionId)
+            ->exists();
+
+        if (! $exists) {
+            return;
+        }
+
+        DocumentMatchDismissal::withoutGlobalScopes()->firstOrCreate(
+            ['document_id' => $document->id, 'xero_transaction_id' => $transactionId],
+            ['organisation_id' => $this->organisation->id, 'user_id' => auth()->id()],
+        );
+
+        if ($this->target === $transactionId) {
+            $this->target = null;
+        }
+
+        $this->dispatch('match-dismissed');
     }
 
     /** Read the document, or read it again. */
@@ -116,6 +202,7 @@ class DocumentReview extends Component
     public function save(DocumentEditor $editor): void
     {
         $this->store($editor, null);
+        $this->dispatch('receipts-changed');
     }
 
     public function markReady(DocumentEditor $editor, DocumentFields $fields, NumberChecks $checks, DuplicateFinder $duplicates): void
@@ -144,6 +231,7 @@ class DocumentReview extends Component
         }
 
         $this->store($editor, $warnings);
+        $this->dispatch('receipts-changed');
     }
 
     /** Throw away edits and take the latest reading again. */
@@ -167,11 +255,13 @@ class DocumentReview extends Component
         }
 
         $this->load();
+        $this->dispatch('receipts-changed');
     }
 
-    public function render(DocumentFields $fields, NumberChecks $checks, DuplicateFinder $duplicates)
+    public function render(DocumentFields $fields, NumberChecks $checks, DuplicateFinder $duplicates, TransactionMatcher $matcher)
     {
         Document::failStale($this->organisation->id);
+        XeroPublication::failStale($this->organisation->id);
 
         $document = $this->document()->load('uploader');
 
@@ -194,6 +284,9 @@ class DocumentReview extends Component
         $this->shownReadingId = $reading?->id;
 
         return view('livewire.org.document-review', [
+            ...$this->matching($document, $matcher),
+            // Attaching marks a document as ready first; only then are warnings still to be confirmed.
+            'needsAccept' => $document->status !== Document::STATUS_READY || $this->hasUnsavedChanges($document),
             'document' => $document,
             'reading' => $reading,
             'pending' => $pending,
@@ -203,6 +296,107 @@ class DocumentReview extends Component
             'canRead' => DocumentExtractor::isConfigured(),
             'canEdit' => auth()->user()->can('manageDocuments', $this->organisation),
         ]);
+    }
+
+    /** @return array<string, mixed> What the Xero part of the panel shows */
+    private function matching(Document $document, TransactionMatcher $matcher): array
+    {
+        $publication = $this->publication($document);
+        $open = $publication === null || $publication->status === XeroPublication::STATUS_FAILED;
+        $handledByHand = in_array($document->kind, ['credit_note', 'statement'], true);
+        $result = $open && ! in_array($document->status, Document::PENDING_STATUSES, true) ? $matcher->match($document) : null;
+
+        $targetCandidate = null;
+        $found = collect();
+
+        if ($open && ! $handledByHand) {
+            if ($this->target !== null) {
+                $targetCandidate = $result?->likely->concat($result->others)
+                    ->first(fn (MatchCandidate $c): bool => $c->transaction->xero_transaction_id === $this->target)
+                    ?? $this->candidates(fn ($q) => $q->where('xero_transaction_id', $this->target))->first();
+            } elseif (trim($this->purchaseSearch) !== '') {
+                $found = $this->searchPurchases(trim($this->purchaseSearch));
+            }
+        }
+
+        $shown = collect([$targetCandidate])->filter()
+            ->concat($result?->likely ?? [])->concat($result?->others ?? [])->concat($found);
+        $ids = $shown->map(fn (MatchCandidate $c): string => $c->transaction->xero_transaction_id);
+
+        return [
+            'publication' => $publication,
+            'attachedTo' => $publication ? XeroTransaction::withoutGlobalScopes()
+                ->where('organisation_id', $this->organisation->id)
+                ->where('xero_transaction_id', $publication->xero_transaction_id)
+                ->first() : null,
+            'result' => $result,
+            'targetCandidate' => $targetCandidate,
+            'found' => $found,
+            'handledByHand' => $handledByHand,
+            // Transactions another document in this app is already on, or going to.
+            'taken' => XeroPublication::withoutGlobalScopes()
+                ->where('organisation_id', $this->organisation->id)
+                ->where('document_id', '!=', $document->id)
+                ->where('status', '!=', XeroPublication::STATUS_FAILED)
+                ->whereIn('xero_transaction_id', $ids)
+                ->pluck('xero_transaction_id')
+                ->all(),
+        ];
+    }
+
+    /** @return Collection<int, MatchCandidate> Purchases a person asked for, not scored */
+    private function candidates(Closure $filter): Collection
+    {
+        $transactions = XeroTransaction::withoutGlobalScopes()
+            ->current()
+            ->where('organisation_id', $this->organisation->id)
+            ->where($filter)
+            ->orderByDesc('occurred_on')
+            ->limit(10)
+            ->get();
+        $names = XeroContact::withoutGlobalScopes()
+            ->where('organisation_id', $this->organisation->id)
+            ->whereIn('xero_contact_id', $transactions->pluck('xero_contact_id')->filter())
+            ->pluck('name', 'xero_contact_id');
+
+        return $transactions->toBase()->map(fn (XeroTransaction $t): MatchCandidate => new MatchCandidate(
+            $t, 0, [], $names->get($t->xero_contact_id),
+        ));
+    }
+
+    /** @return Collection<int, MatchCandidate> By supplier, reference or exact amount */
+    private function searchPurchases(string $term): Collection
+    {
+        $term = mb_substr($term, 0, 100);
+        $amount = NumberChecks::decimal($term);
+        $contacts = XeroContact::withoutGlobalScopes()->where('organisation_id', $this->organisation->id);
+        TextSearch::whereContains($contacts, ['name'], $term);
+        $contactIds = $contacts->limit(200)->pluck('xero_contact_id');
+
+        return $this->candidates(function ($query) use ($term, $amount, $contactIds): void {
+            $query->whereIn('xero_contact_id', $contactIds)
+                ->orWhere(fn ($reference) => TextSearch::whereContains($reference, ['reference'], $term));
+
+            if ($amount !== null) {
+                $query->orWhereBetween('total', [(float) $amount - 0.004, (float) $amount + 0.004]);
+            }
+        });
+    }
+
+    private function publication(Document $document): ?XeroPublication
+    {
+        return XeroPublication::withoutGlobalScopes()
+            ->where('organisation_id', $this->organisation->id)
+            ->where('document_id', $document->id)
+            ->first();
+    }
+
+    private function hasUnsavedChanges(Document $document): bool
+    {
+        $fields = app(DocumentFields::class);
+
+        return $fields->cleanForm($this->form) !== $fields->cleanForm($fields->formFrom($document))
+            || $fields->cleanLines($this->lines) !== $fields->cleanLines($fields->linesFrom($document));
     }
 
     /** @param  list<string>|null  $acceptedWarnings */

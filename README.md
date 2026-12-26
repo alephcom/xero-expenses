@@ -9,7 +9,8 @@ A [Laravel](https://laravel.com/) app that connects to [Xero](https://www.xero.c
 - **Sign in with Xero** (OpenID Connect)—no local passwords for normal users.
 - **Connect Xero** (OAuth 2) to store API tokens per organisation; tokens are encrypted at rest.
 - **Organisations & roles:** admins connect tenants and invite reviewers by email; members only see orgs they belong to.
-- **Expense review UI:** filter, sort, and update line-level review state synced from Xero.
+- **Expense review UI:** one row per purchase with its lines and receipt status; filter, sort, and update line-level review state synced from Xero.
+- **Receipts:** upload or email them, have them read, and attach them to the matching purchase in Xero.
 - **AI assistants** can search and review expenses through an optional [MCP server](#ai-assistants-mcp).
 - **Background sync** via the database queue (`SyncXeroOrganisationJob`), with authorization re-checked when the job runs.
 
@@ -75,7 +76,9 @@ Use `QUEUE_CONNECTION=database` (default in `.env.example`) so sync jobs can run
 3. **Admins** use **Team and invitations** on the dashboard (per organisation): send invites by email, **view** pending, expired, and accepted invitations, **resend** or **revoke** pending/expired invites, and **manage members** (promote to admin, demote to reviewer, or remove from the organisation). The org must always keep at least one admin. Removing a member also stops **Sign in with Xero** from re-adding them automatically; sending them a new invitation lifts that.
 4. Invitees use the email link and sign in with Xero using the **invited email** (already signed-in users can accept from the link directly).
 5. Open **Review expenses** for an organisation (`/orgs/{public_id}/expenses`). Route keys use an opaque **`public_id`** (ULID), not the internal numeric id.
-6. Xero users in a connected organisation get **reviewer** access automatically after signing in with Xero (a background job), and lose it once Xero no longer lists them. Someone an admin **removes** is not re-added this way; send them a new invitation to bring them back.
+6. The **Expenses** tab lists purchases. **Receipt** shows Missing, Match found, Attached, or File in Xero (a file added some other way, which cannot be previewed here). Click a purchase to open it beside the list: check the receipt and attach it, add one if it is missing, and review its lines.
+7. The **Unmatched receipts** tab lists what is not attached yet, with a search to match one by hand. A receipt can also match a transaction that has no expense-account line; it is attached from this tab and does not appear under Expenses (choose **Attached** to find it again).
+8. Xero users in a connected organisation get **reviewer** access automatically after signing in with Xero (a background job), and lose it once Xero no longer lists them. Someone an admin **removes** is not re-added this way; send them a new invitation to bring them back.
 
 ## Syncing data
 
@@ -89,7 +92,7 @@ Members can forward receipts to an address for their organisation. A Cloudflare 
 
 - Attachments become documents. A receipt written in the message itself is saved as a PDF. Links are never followed.
 - A message is read automatically when its From address is a member's sign-in email or an allowed sender and passes DMARC, or when an allowed envelope sender passes SPF. Everything else is **held** until an admin accepts it.
-- Admins create or replace the address, manage allowed senders and handle held messages from **Documents → Email settings**.
+- Admins create or replace the address, manage allowed senders and handle held messages from **Unmatched receipts → Email settings**.
 - At most `INBOUND_EMAIL_DAILY_LIMIT` (default 50) emailed documents are accepted per organisation per day; the rest are held.
 - Needs a worker on the `documents` queue, and the scheduler to mark abandoned messages as failed.
 - Stored messages are in `storage/app/private/documents/inbound`. Discarding a message deletes its file, and mail for unknown addresses is listed without being saved. Nothing else deletes them.
@@ -159,7 +162,7 @@ Expense data that an assistant reads is sent to the company that runs it. Read X
 - Run a queue worker for the **`documents`** queue, for example `php artisan queue:work --queue=default,documents`, or a second worker for `documents` alone so a long Xero sync does not delay reading.
 - HEIC photos need `heif-convert` (Ubuntu: `apt install libheif-examples libheif-plugin-libde265`).
 - To measure accuracy on sample receipts without storing them: `php artisan documents:evaluate path/to/samples --model=claude-opus-5-6 --model=claude-haiku-5-5`. Put the right answers for `receipt.jpg` in `receipt.expected.json`, e.g. `{"supplier_name": "Corner Hardware", "document_date": "2026-03-01", "gst": "5.00", "total": "112.00"}`.
-- **Attaching to Xero:** on a document marked ready, choose a matching spend money transaction or bill and click **Attach**. Only transactions from your last syncs are searched. A file attached to Xero cannot be removed from this app. Attaching runs on the `default` queue.
+- **Attaching to Xero:** open a purchase or a receipt and click **Attach**. This marks the document ready (values must be complete and warnings confirmed) and sends it. Only transactions from your last syncs are searched. A file attached to Xero cannot be removed from this app. Attaching runs on the `default` queue.
 - Run **`php artisan migrate`** after deploying to create the document tables.
 
 ## Optional: seeded test user

@@ -2,13 +2,20 @@
 
 namespace App\Livewire\Org;
 
-use App\Exceptions\SyncRequestRefusedException;
+use App\Livewire\Concerns\SyncsFromXero;
+use App\Livewire\Concerns\UploadsReceipts;
+use App\Models\Document;
 use App\Models\ExpenseLine;
 use App\Models\Organisation;
 use App\Models\SyncRun;
+use App\Models\XeroPublication;
+use App\Models\XeroTransaction;
 use App\Queries\ExpenseReview\ExpenseLineReviewListCriteria;
 use App\Queries\ExpenseReview\ExpenseLineReviewListQuery;
 use App\Queries\ExpenseReview\OrganisationExpenseTotalsQuery;
+use App\Services\Documents\DocumentStore;
+use App\Services\Documents\Matching\ReceiptOverview;
+use App\Services\Documents\Matching\ReceiptSummary;
 use App\Services\ExpenseReview\LineReviewUpdater;
 use App\Services\ExpenseReview\SyncRequester;
 use App\Services\Xero\XeroWebTransactionUrl;
@@ -22,18 +29,24 @@ use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\On;
 use Livewire\Attributes\Renderless;
 use Livewire\Attributes\Url;
 use Livewire\Component;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use Livewire\WithPagination;
 
 #[Layout('layouts.app')]
 class ExpenseLineReview extends Component
 {
     use AuthorizesRequests;
+    use SyncsFromXero;
+    use UploadsReceipts;
     use WithPagination;
 
     public const MAX_NOTES_LENGTH = LineReviewUpdater::MAX_NOTES_LENGTH;
+
+    private const MAX_SELECTED = 1000;
 
     public const MAX_SYNC_RANGE_DAYS = SyncRequester::MAX_RANGE_DAYS;
 
@@ -66,8 +79,6 @@ class ExpenseLineReview extends Component
     #[Url(as: 'dir', except: 'desc')]
     public string $sortDirection = 'desc';
 
-    public ?int $activeSyncRunId = null;
-
     /**
      * Bulk-selected lines on the current page, as "source_kind|parent_transaction_id|line_item_id".
      *
@@ -77,6 +88,21 @@ class ExpenseLineReview extends Component
 
     /** @var list<string> */
     public array $expandedLineKeys = [];
+
+    #[Url(as: 'receipt', except: 'all')]
+    public string $receiptFilter = 'all';
+
+    /** The purchase shown in the side panel, as "source_kind|transaction_id". */
+    #[Url(as: 'purchase', except: '')]
+    public string $openPurchase = '';
+
+    /** A receipt picked or uploaded for the open purchase. */
+    public string $openDocument = '';
+
+    /** @var TemporaryUploadedFile|null */
+    public $purchaseFile = null;
+
+    public const RECEIPT_FILTERS = ['all', 'missing', 'match', 'attached'];
 
     /**
      * Optional table columns that are visible (date and amount are always shown).
@@ -89,13 +115,11 @@ class ExpenseLineReview extends Component
 
     /** @var list<string> */
     private const DATA_COLUMN_KEYS = [
-        'date',
-        'supplier',
-        'amount',
         'type',
         'ref',
+        'total',
+        'receipt',
         'xero',
-        'account',
         'linked',
         'reviewed',
         'invoice',
@@ -104,15 +128,14 @@ class ExpenseLineReview extends Component
     ];
 
     /** @var list<string> */
-    private const REQUIRED_DATA_COLUMNS = ['date', 'amount'];
+    private const REQUIRED_DATA_COLUMNS = ['total', 'receipt'];
 
-    /** @var list<string> */
+    /** @var list<string> "account" is shown beside each line's description rather than as a column. */
     private const OPTIONAL_DATA_COLUMNS = [
         'type',
         'ref',
         'xero',
         'account',
-        'supplier',
         'linked',
         'reviewed',
         'invoice',
@@ -121,7 +144,7 @@ class ExpenseLineReview extends Component
     ];
 
     /** @var list<string> */
-    private const OPTIONAL_COLUMNS_HIDDEN_BY_DEFAULT = ['type', 'ref', 'linked'];
+    private const OPTIONAL_COLUMNS_HIDDEN_BY_DEFAULT = ['type', 'ref', 'xero', 'linked', 'notes'];
 
     /**
      * Runs on every Livewire update request (not on the initial mount): membership can be revoked
@@ -165,8 +188,8 @@ class ExpenseLineReview extends Component
 
         // A link with any filter is a complete description of the view: start from defaults so the
         // recipient's saved cookie can't leak into filters the sender left at their default.
-        if (array_intersect(['preset', 'from', 'to', 'link', 'invoice', 'reviewed', 'q', 'sort', 'dir'], array_keys($query)) !== []) {
-            $this->hasLink = $this->needsInvoicingFilter = $this->reviewedFilter = 'all';
+        if (array_intersect(['preset', 'from', 'to', 'link', 'invoice', 'reviewed', 'receipt', 'q', 'sort', 'dir'], array_keys($query)) !== []) {
+            $this->hasLink = $this->needsInvoicingFilter = $this->reviewedFilter = $this->receiptFilter = 'all';
             $this->search = '';
             $this->sortColumn = 'occurred_on';
             $this->sortDirection = 'desc';
@@ -177,6 +200,10 @@ class ExpenseLineReview extends Component
             if (($v = $str($key)) !== null) {
                 $this->{$prop} = $this->coerceTriState($v);
             }
+        }
+
+        if (($v = $str('receipt')) !== null) {
+            $this->receiptFilter = $this->coerceReceiptFilter($v);
         }
 
         if (($v = $str('q')) !== null) {
@@ -205,21 +232,6 @@ class ExpenseLineReview extends Component
         } elseif ($preset !== null && in_array($preset, ExpenseReviewDatePresets::presetKeys(), true)) {
             $this->datePreset = $preset;
             [$this->dateFrom, $this->dateTo] = ExpenseReviewDatePresets::rangeFor($preset);
-        }
-    }
-
-    private function hydrateActiveSyncRunFromDatabase(): void
-    {
-        SyncRun::failStaleRuns($this->organisation->id);
-
-        $run = SyncRun::withoutGlobalScopes()
-            ->where('organisation_id', $this->organisation->id)
-            ->whereIn('status', [SyncRun::STATUS_QUEUED, SyncRun::STATUS_RUNNING])
-            ->orderByDesc('id')
-            ->first();
-
-        if ($run !== null) {
-            $this->activeSyncRunId = $run->id;
         }
     }
 
@@ -285,6 +297,13 @@ class ExpenseLineReview extends Component
         $this->persistFiltersToCookie();
     }
 
+    public function updatedReceiptFilter(): void
+    {
+        $this->receiptFilter = $this->coerceReceiptFilter($this->receiptFilter);
+        $this->resetPage();
+        $this->persistFiltersToCookie();
+    }
+
     public function updatedSearch(): void
     {
         $this->resetPage();
@@ -315,11 +334,6 @@ class ExpenseLineReview extends Component
         return array_values(array_filter(self::DATA_COLUMN_KEYS, fn (string $k): bool => isset($visible[$k])));
     }
 
-    public function tableTotalColumnCount(): int
-    {
-        return 1 + count($this->orderedVisibleDataColumns());
-    }
-
     /**
      * @return list<array{key: string, label: string}>
      */
@@ -330,10 +344,9 @@ class ExpenseLineReview extends Component
             'ref' => __('Ref'),
             'xero' => __('Xero'),
             'account' => __('Account'),
-            'supplier' => __('Supplier / payee'),
             'linked' => __('Linked customer'),
-            'reviewed' => __('Reviewed?'),
-            'invoice' => __('Invoice?'),
+            'reviewed' => __('Reviewed'),
+            'invoice' => __('Invoice'),
             'invoice_to' => __('Invoice to'),
             'notes' => __('Notes'),
         ];
@@ -459,6 +472,77 @@ class ExpenseLineReview extends Component
             $this->expandedLineKeys = array_values(array_diff($this->expandedLineKeys, [$key]));
         } else {
             $this->expandedLineKeys[] = $key;
+            $this->showPurchase($sourceKind, $parentTransactionId);
+        }
+    }
+
+    /** Open a purchase in the side panel, with its first line ready to edit. */
+    public function openPanel(string $sourceKind, string $transactionId): void
+    {
+        $lines = app(ExpenseLineReviewListQuery::class)->linesOfPurchase($this->organisation->id, $sourceKind, $transactionId);
+
+        if ($lines->isEmpty()) {
+            return;
+        }
+
+        $this->showPurchase($sourceKind, $transactionId);
+        $first = self::lineItemKey($sourceKind, $transactionId, (string) $lines->first()->line_item_id);
+        $this->expandedLineKeys = array_values(array_unique([...$this->expandedLineKeys, $first]));
+    }
+
+    public function closePanel(): void
+    {
+        $this->openPurchase = $this->openDocument = '';
+        $this->expandedLineKeys = [];
+        $this->reset('results');
+    }
+
+    /** Offer a receipt that is not attached yet for the open purchase. */
+    public function chooseDocument(string $publicId): void
+    {
+        $this->openDocument = Document::findForOrganisation($this->organisation, $publicId)->public_id;
+    }
+
+    /** A receipt added from a purchase's panel. */
+    public function uploadForPurchase(DocumentStore $store): void
+    {
+        if ($this->purchaseFile === null) {
+            return;
+        }
+
+        $this->files = [$this->purchaseFile];
+        $this->purchaseFile = null;
+        $this->save($store);
+        $this->openDocument = $this->results[0]['id'] ?? $this->openDocument;
+    }
+
+    #[On('receipts-changed')]
+    public function refreshReceipts(): void {}
+
+    #[On('match-dismissed')]
+    public function forgetChosenDocument(): void
+    {
+        $this->openDocument = '';
+    }
+
+    protected function syncRange(): array
+    {
+        return [$this->dateFrom, $this->dateTo];
+    }
+
+    protected function syncReturnUrl(): string
+    {
+        return route('orgs.expenses', $this->organisation);
+    }
+
+    private function showPurchase(string $sourceKind, string $transactionId): void
+    {
+        $purchase = $sourceKind.'|'.$transactionId;
+
+        if ($this->openPurchase !== $purchase) {
+            $this->openPurchase = $purchase;
+            $this->openDocument = '';
+            $this->reset('results');
         }
     }
 
@@ -471,74 +555,6 @@ class ExpenseLineReview extends Component
         );
 
         return in_array($key, $this->expandedLineKeys, true);
-    }
-
-    public function requestSync(SyncRequester $syncs): void
-    {
-        $this->authorize('sync', $this->organisation);
-
-        if (! $this->isValidDateString($this->dateFrom) || ! $this->isValidDateString($this->dateTo)) {
-            session()->flash('sync_status_warning', __('Choose a valid date range before syncing.'));
-
-            return;
-        }
-
-        try {
-            $run = $syncs->request($this->organisation, auth()->user(), $this->dateFrom, $this->dateTo);
-        } catch (SyncRequestRefusedException $e) {
-            session()->flash('sync_status_warning', $e->getMessage());
-
-            return;
-        }
-
-        $this->activeSyncRunId = $run->id;
-        session()->flash('status', __('Sync started. This page will refresh when it finishes.'));
-    }
-
-    public function pollSyncStatus(): void
-    {
-        $this->authorize('view', $this->organisation);
-
-        if ($this->activeSyncRunId === null) {
-            return;
-        }
-
-        $run = SyncRun::withoutGlobalScopes()
-            ->where('organisation_id', $this->organisation->id)
-            ->whereKey($this->activeSyncRunId)
-            ->first();
-
-        if ($run === null) {
-            $this->activeSyncRunId = null;
-
-            return;
-        }
-
-        if ($run->status === SyncRun::STATUS_COMPLETED) {
-            $this->activeSyncRunId = null;
-            $this->redirect(route('orgs.expenses', $this->organisation), navigate: true);
-
-            return;
-        }
-
-        if ($run->status === SyncRun::STATUS_FAILED) {
-            session()->flash('sync_error', $run->error_message ?? __('Sync failed.'));
-            $this->activeSyncRunId = null;
-        }
-    }
-
-    public function labelForSyncStep(?string $step): string
-    {
-        return match ($step) {
-            'queued' => __('Waiting for worker…'),
-            'organisation' => __('Syncing organisation details…'),
-            'accounts' => __('Syncing accounts…'),
-            'contacts' => __('Syncing contacts…'),
-            'expense_lines' => __('Syncing expense lines…'),
-            'linked_transactions' => __('Syncing linked transactions…'),
-            null => __('Starting…'),
-            default => __('Working…'),
-        };
     }
 
     public function toggleNeedsInvoicing(string $sourceKind, string $parentTransactionId, string $lineItemId, bool $value): void
@@ -608,7 +624,9 @@ class ExpenseLineReview extends Component
         $this->authorize('updateReviews', $this->organisation);
 
         $lines = $this->resolveSelectedLines();
-        $this->reviews()->setReviewed($this->organisation, auth()->user(), $lines, $value);
+        foreach (array_chunk($lines, LineReviewUpdater::MAX_LINES) as $batch) {
+            $this->reviews()->setReviewed($this->organisation, auth()->user(), $batch, $value);
+        }
 
         $this->selected = [];
         session()->flash('status', trans_choice(
@@ -621,14 +639,12 @@ class ExpenseLineReview extends Component
     {
         $this->authorize('updateReviews', $this->organisation);
 
-        $result = $this->reviews()->updateInvoicing(
-            $this->organisation,
-            auth()->user(),
-            $this->resolveSelectedLines(),
-            ['needs_invoicing' => $value],
-        );
-        $updated = count($result['updated']);
-        $skipped = count($result['skipped']);
+        $updated = $skipped = 0;
+        foreach (array_chunk($this->resolveSelectedLines(), LineReviewUpdater::MAX_LINES) as $batch) {
+            $result = $this->reviews()->updateInvoicing($this->organisation, auth()->user(), $batch, ['needs_invoicing' => $value]);
+            $updated += count($result['updated']);
+            $skipped += count($result['skipped']);
+        }
 
         $this->selected = [];
         if ($updated > 0) {
@@ -640,18 +656,21 @@ class ExpenseLineReview extends Component
     }
 
     /**
-     * Selected keys that are well-formed and exist in this organisation (capped to the page size).
+     * Selected keys that are well-formed and exist in this organisation.
      *
      * @return list<ExpenseLineKey>
      */
     private function resolveSelectedLines(): array
     {
-        $keys = array_slice(array_unique(array_filter($this->selected, 'is_string')), 0, LineReviewUpdater::MAX_LINES);
+        $keys = array_slice(array_unique(array_filter($this->selected, 'is_string')), 0, self::MAX_SELECTED);
+        $lines = array_values(array_filter(array_map(ExpenseLineKey::parse(...), $keys)));
+        $existing = [];
 
-        return $this->reviews()->existingLines(
-            $this->organisation,
-            array_values(array_filter(array_map(ExpenseLineKey::parse(...), $keys))),
-        );
+        foreach (array_chunk($lines, LineReviewUpdater::MAX_LINES) as $batch) {
+            $existing = [...$existing, ...$this->reviews()->existingLines($this->organisation, $batch)];
+        }
+
+        return $existing;
     }
 
     /**
@@ -736,6 +755,7 @@ class ExpenseLineReview extends Component
         $this->hasLink = $this->coerceTriState($data['has_link'] ?? 'all');
         $this->needsInvoicingFilter = $this->coerceTriState($data['needs_invoicing'] ?? 'all');
         $this->reviewedFilter = $this->coerceTriState($data['reviewed'] ?? 'all');
+        $this->receiptFilter = $this->coerceReceiptFilter($data['receipt'] ?? 'all');
         $this->search = isset($data['search']) && is_string($data['search']) ? $data['search'] : '';
 
         $sortCol = isset($data['sort_column']) && is_string($data['sort_column']) ? $data['sort_column'] : 'occurred_on';
@@ -756,6 +776,7 @@ class ExpenseLineReview extends Component
             'has_link' => $this->hasLink,
             'needs_invoicing' => $this->needsInvoicingFilter,
             'reviewed' => $this->reviewedFilter,
+            'receipt' => $this->receiptFilter,
             'search' => $this->search,
             'sort_column' => $this->sortColumn,
             'sort_direction' => $this->sortDirection,
@@ -774,15 +795,9 @@ class ExpenseLineReview extends Component
         ));
     }
 
-    private function isValidDateString(string $value): bool
+    private function coerceReceiptFilter(mixed $value): string
     {
-        if (! preg_match('/^\d{4}-\d{2}-\d{2}$/', $value)) {
-            return false;
-        }
-
-        $d = \DateTimeImmutable::createFromFormat('Y-m-d', $value);
-
-        return $d !== false && $d->format('Y-m-d') === $value;
+        return in_array($value, self::RECEIPT_FILTERS, true) ? $value : 'all';
     }
 
     private function coerceTriState(mixed $value): string
@@ -813,36 +828,119 @@ class ExpenseLineReview extends Component
      */
     protected function viewData(): array
     {
-        $rows = resolve(ExpenseLineReviewListQuery::class)->paginate($this->listCriteria());
+        $query = resolve(ExpenseLineReviewListQuery::class);
+        $receipts = app(ReceiptOverview::class)->for($this->organisation->id);
+        $criteria = $this->listCriteria($receipts);
+        $purchases = $query->paginatePurchases($criteria);
 
         // Bulk updates can empty the last page (e.g. under a "not reviewed" filter); step back to a real page.
-        if ($rows->isEmpty() && $rows->currentPage() > 1) {
-            $this->setPage(max(1, $rows->lastPage()));
-            $rows = resolve(ExpenseLineReviewListQuery::class)->paginate($this->listCriteria());
+        if ($purchases->isEmpty() && $purchases->currentPage() > 1) {
+            $this->setPage(max(1, $purchases->lastPage()));
+            $purchases = $query->paginatePurchases($criteria);
         }
 
-        $keysOnPage = $rows->getCollection()
-            ->map(fn (object $row): string => self::lineItemKey(
-                (string) $row->source_kind,
-                (string) $row->parent_transaction_id,
-                (string) $row->line_item_id
-            ))
-            ->all();
-        $this->expandedLineKeys = array_values(array_intersect($this->expandedLineKeys, $keysOnPage));
+        // Lines follow the order of their purchases, so each purchase's lines sit together.
+        $order = $purchases->getCollection()
+            ->map(fn (object $purchase): string => self::parentGroupKey($purchase))
+            ->flip();
+        $rows = $query->linesOfPurchases($criteria, $purchases->getCollection()->pluck('parent_transaction_id')->all())
+            ->filter(fn (object $row): bool => $order->has(self::parentGroupKey($row)))
+            ->sortBy(fn (object $row): int => $order[self::parentGroupKey($row)])
+            ->values();
 
-        $selectionKeysOnPage = $rows->getCollection()
+        $panel = $this->panelData($receipts);
+        $onScreen = $rows->concat($panel['lines'] ?? []);
+
+        $keys = $onScreen->map(fn (object $row): string => self::lineItemKey(
+            (string) $row->source_kind,
+            (string) $row->parent_transaction_id,
+            (string) $row->line_item_id
+        ))->all();
+        $this->expandedLineKeys = array_values(array_intersect($this->expandedLineKeys, $keys));
+
+        $selectionKeys = fn (Collection $lines): array => $lines
             ->map(fn (object $row): string => $row->source_kind.'|'.$row->parent_transaction_id.'|'.$row->line_item_id)
             ->all();
-        $this->selected = array_values(array_intersect($this->selected, $selectionKeysOnPage));
+        $pageSelectionKeys = $selectionKeys($rows);
+        $this->selected = array_values(array_intersect($this->selected, $pageSelectionKeys));
 
         return [
+            'purchases' => $purchases,
             'rows' => $rows,
-            'pageSelectionKeys' => $selectionKeysOnPage,
+            'pageSelectionKeys' => $pageSelectionKeys,
+            'receiptStatuses' => $purchases->getCollection()->mapWithKeys(fn (object $purchase): array => [
+                self::parentGroupKey($purchase) => $receipts->statusFor($purchase->parent_transaction_id, (bool) $purchase->has_file),
+            ])->all(),
+            'panel' => $panel,
+            'unmatchedCount' => Document::unattached($this->organisation->id)->count(),
         ];
     }
 
-    private function listCriteria(): ExpenseLineReviewListCriteria
+    /** @return array<string, mixed>|null */
+    private function panelData(ReceiptSummary $receipts): ?array
     {
+        [$sourceKind, $transactionId] = array_pad(explode('|', $this->openPurchase, 2), 2, '');
+        $lines = $transactionId === ''
+            ? collect()
+            : app(ExpenseLineReviewListQuery::class)->linesOfPurchase($this->organisation->id, $sourceKind, $transactionId);
+
+        if ($lines->isEmpty()) {
+            return null;
+        }
+
+        $transaction = XeroTransaction::withoutGlobalScopes()
+            ->where('organisation_id', $this->organisation->id)
+            ->where('xero_transaction_id', $transactionId)
+            ->first();
+        $status = $receipts->statusFor($transactionId, (bool) $transaction?->has_attachments);
+
+        $documents = fn (array $ids) => Document::withoutGlobalScopes()
+            ->where('organisation_id', $this->organisation->id)
+            ->whereIn('id', $ids)
+            ->get()
+            ->sortBy(fn (Document $d): int => (int) array_search($d->id, $ids, true))
+            ->values();
+        $published = fn (string $publicationStatus): array => $receipts->publications
+            ->where('xero_transaction_id', $transactionId)
+            ->where('status', $publicationStatus)
+            ->pluck('document_id')
+            ->all();
+
+        $attached = $documents($published(XeroPublication::STATUS_DONE));
+        $unsettled = $documents([...$published(XeroPublication::STATUS_PENDING), ...$published(XeroPublication::STATUS_FAILED)]);
+        $matches = $documents($receipts->documentsMatching($transactionId));
+
+        // What the receipt panel works on: a choice made here, then an attempt under way, then a match.
+        $current = $this->openDocument !== ''
+            ? Document::findForOrganisation($this->organisation, $this->openDocument)
+            : ($unsettled->first() ?? $matches->first());
+
+        return [
+            'sourceKind' => $sourceKind,
+            'transactionId' => $transactionId,
+            'transaction' => $transaction,
+            'lines' => $lines,
+            'status' => $status,
+            'attached' => $attached,
+            'current' => $current,
+            'otherMatches' => $matches->reject(fn (Document $d): bool => $d->id === $current?->id)->values(),
+            'choices' => $current === null
+                ? Document::unattached($this->organisation->id)->latest('id')->limit(50)->get()
+                : collect(),
+        ];
+    }
+
+    private function listCriteria(ReceiptSummary $receipts): ExpenseLineReviewListCriteria
+    {
+        $published = $receipts->transactionsWith(XeroPublication::STATUS_DONE, XeroPublication::STATUS_PENDING, XeroPublication::STATUS_FAILED);
+
+        [$only, $except, $hasFile, $also] = match ($this->receiptFilter) {
+            'missing' => [null, [...$published, ...$receipts->matchedTransactions()], false, []],
+            'match' => [array_values(array_diff($receipts->matchedTransactions(), $published)), [], null, []],
+            'attached' => [null, [], true, $receipts->transactionsWith(XeroPublication::STATUS_DONE)],
+            default => [null, [], null, []],
+        };
+
         return new ExpenseLineReviewListCriteria(
             organisationId: $this->organisation->id,
             dateFrom: $this->dateFrom,
@@ -853,6 +951,10 @@ class ExpenseLineReview extends Component
             search: $this->search,
             sortColumn: $this->sortColumn,
             sortDirection: $this->sortDirection,
+            onlyTransactions: $only,
+            exceptTransactions: $except,
+            hasFileInXero: $hasFile,
+            alsoTransactions: $also,
         );
     }
 
@@ -875,9 +977,7 @@ class ExpenseLineReview extends Component
         $data['activeSyncRun'] = $activeSyncRun;
         $data['activeSyncRunStepLabel'] = $this->labelForSyncStep($stepKey);
         $data['visibleCols'] = $this->orderedVisibleDataColumns();
-        $data['tableColCount'] = $this->tableTotalColumnCount();
         $data['optionalColumnsForPicker'] = $this->optionalColumnsForPicker();
-        $data['lineParentGroupMeta'] = self::buildParentGroupLineMeta($data['rows']->getCollection());
 
         $data['organisationExpenseTotalsStats'] = app(OrganisationExpenseTotalsQuery::class)
             ->forOrganisationIds([$this->organisation->id])[$this->organisation->id];

@@ -57,7 +57,7 @@ Explicit rules win over the catch-all. The Worker rejects anything else that is 
 
 ## 4. Test
 
-1. In the app: **Documents → Email settings → Create address**.
+1. In the app: **Unmatched receipts → Email settings → Create address**.
 2. Forward a receipt from your sign-in email. It should appear under Documents.
 3. If it is held, your domain probably has no DMARC record, or the check failed. Accept it, and add DMARC to your domain.
 4. Send from an unrelated address. It should be held.

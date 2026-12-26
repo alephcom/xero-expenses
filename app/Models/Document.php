@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\BelongsToOrganisation;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -112,6 +113,17 @@ class Document extends Model
     public function publication(): HasOne
     {
         return $this->hasOne(XeroPublication::class);
+    }
+
+    /** Documents not yet attached to Xero, nor on their way there. */
+    public static function unattached(int $organisationId): Builder
+    {
+        return static::withoutGlobalScopes()
+            ->where('organisation_id', $organisationId)
+            ->whereNotIn('id', XeroPublication::withoutGlobalScopes()
+                ->where('organisation_id', $organisationId)
+                ->where('status', '!=', XeroPublication::STATUS_FAILED)
+                ->select('document_id'));
     }
 
     public function statusLabel(): string

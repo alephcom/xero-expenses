@@ -3,6 +3,7 @@
 namespace App\Services\Documents\Matching;
 
 use App\Models\Document;
+use App\Models\DocumentMatchDismissal;
 use App\Models\ExpenseLine;
 use App\Models\Organisation;
 use App\Models\XeroContact;
@@ -31,26 +32,71 @@ class TransactionMatcher
 
     public function match(Document $document): MatchResult
     {
-        $date = $document->document_date;
+        return $this->matchAll($document->organisation_id, collect([$document]))[$document->id];
+    }
 
-        if ($date === null || $document->total === null || in_array($document->kind, ['credit_note', 'statement'], true)) {
-            return new MatchResult(collect(), collect());
+    /**
+     * Match several documents of one organisation, reading the synced data once.
+     *
+     * @param  Collection<int, Document>  $documents
+     * @return array<int, MatchResult> Keyed by document id
+     */
+    public function matchAll(int $organisationId, Collection $documents): array
+    {
+        $results = $documents->mapWithKeys(fn (Document $d): array => [$d->id => new MatchResult(collect(), collect())])->all();
+        $matchable = $documents->filter(fn (Document $d): bool => $d->organisation_id === $organisationId && self::canMatch($d));
+
+        if ($matchable->isEmpty()) {
+            return $results;
         }
 
         $transactions = XeroTransaction::withoutGlobalScopes()
             ->current()
-            ->where('organisation_id', $document->organisation_id)
+            ->where('organisation_id', $organisationId)
             ->where(fn (Builder $q) => $q->whereNull('status')->orWhereNotIn('status', ['DELETED', 'VOIDED']))
-            ->whereDate('occurred_on', '>=', $date->copy()->subDays(self::NUMBER_DAYS)->toDateString())
-            ->whereDate('occurred_on', '<=', $date->copy()->addDays(self::NUMBER_DAYS)->toDateString())
+            ->whereDate('occurred_on', '>=', $matchable->min('document_date')->copy()->subDays(self::NUMBER_DAYS)->toDateString())
+            ->whereDate('occurred_on', '<=', $matchable->max('document_date')->copy()->addDays(self::NUMBER_DAYS)->toDateString())
             ->get();
 
         $names = XeroContact::withoutGlobalScopes()
-            ->where('organisation_id', $document->organisation_id)
+            ->where('organisation_id', $organisationId)
             ->whereIn('xero_contact_id', $transactions->pluck('xero_contact_id')->filter()->unique()->values())
             ->pluck('name', 'xero_contact_id');
 
-        $base = Organisation::query()->whereKey($document->organisation_id)->value('base_currency');
+        $base = Organisation::query()->whereKey($organisationId)->value('base_currency');
+
+        $dismissed = DocumentMatchDismissal::withoutGlobalScopes()
+            ->where('organisation_id', $organisationId)
+            ->whereIn('document_id', $matchable->pluck('id'))
+            ->get()
+            ->groupBy('document_id');
+
+        foreach ($matchable as $document) {
+            $results[$document->id] = $this->score(
+                $document,
+                $transactions->whereNotIn('xero_transaction_id', $dismissed->get($document->id)?->pluck('xero_transaction_id') ?? []),
+                $names,
+                $base,
+            );
+        }
+
+        return $results;
+    }
+
+    /** Credit notes and statements are handled in Xero by hand. */
+    public static function canMatch(Document $document): bool
+    {
+        return $document->document_date !== null && $document->total !== null
+            && ! in_array($document->kind, ['credit_note', 'statement'], true);
+    }
+
+    /**
+     * @param  Collection<int, XeroTransaction>  $transactions
+     * @param  Collection<string, string>  $names
+     */
+    private function score(Document $document, Collection $transactions, Collection $names, ?string $base): MatchResult
+    {
+        $date = $document->document_date;
         $foreign = $base !== null && $document->currency_code !== null && $document->currency_code !== $base;
         $supplier = $this->supplierKey((string) $document->supplier_name);
         $total = NumberChecks::cents((string) $document->total);
@@ -64,7 +110,7 @@ class TransactionMatcher
             $sameNumber = $document->invoice_key !== null
                 && DocumentFields::key((string) $transaction->reference) === $document->invoice_key;
 
-            if (! $inWindow && ! $sameNumber) {
+            if (abs($days) > self::NUMBER_DAYS || (! $inWindow && ! $sameNumber)) {
                 continue;
             }
 
