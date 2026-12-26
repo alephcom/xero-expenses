@@ -3,7 +3,6 @@
 namespace App\Livewire\Org;
 
 use App\Models\Document;
-use App\Models\DocumentExtraction;
 use App\Models\DocumentMatchDismissal;
 use App\Models\Organisation;
 use App\Models\XeroContact;
@@ -11,6 +10,7 @@ use App\Models\XeroPublication;
 use App\Models\XeroTransaction;
 use App\Services\Documents\DocumentEditor;
 use App\Services\Documents\DocumentFields;
+use App\Services\Documents\DocumentWarnings;
 use App\Services\Documents\DuplicateFinder;
 use App\Services\Documents\Extraction\DocumentExtractor;
 use App\Services\Documents\Extraction\NumberChecks;
@@ -205,7 +205,7 @@ class DocumentReview extends Component
         $this->dispatch('receipts-changed');
     }
 
-    public function markReady(DocumentEditor $editor, DocumentFields $fields, NumberChecks $checks, DuplicateFinder $duplicates): void
+    public function markReady(DocumentEditor $editor, DocumentFields $fields, DuplicateFinder $duplicates): void
     {
         $document = $this->document();
         $form = $fields->cleanForm($this->form);
@@ -221,7 +221,7 @@ class DocumentReview extends Component
             throw ValidationException::withMessages($missing);
         }
 
-        $warnings = $this->warnings($document, $fields, $checks, $duplicates);
+        $warnings = $this->warnings($document, $fields);
         $unseen = array_diff($this->signature($document, $warnings, $fields, $duplicates), $this->shownWarnings);
 
         if ($warnings !== [] && (! $this->accept || $unseen !== [])) {
@@ -239,7 +239,7 @@ class DocumentReview extends Component
     {
         $this->authorize('manageDocuments', $this->organisation);
         $document = $this->document();
-        $reading = $this->latestReading($document);
+        $reading = app(DocumentWarnings::class)->latestReading($document);
 
         try {
             if ($reading === null || $reading->id !== $this->shownReadingId) {
@@ -258,7 +258,7 @@ class DocumentReview extends Component
         $this->dispatch('receipts-changed');
     }
 
-    public function render(DocumentFields $fields, NumberChecks $checks, DuplicateFinder $duplicates, TransactionMatcher $matcher)
+    public function render(DocumentFields $fields, DuplicateFinder $duplicates, TransactionMatcher $matcher)
     {
         Document::failStale($this->organisation->id);
         XeroPublication::failStale($this->organisation->id);
@@ -270,9 +270,9 @@ class DocumentReview extends Component
             $this->load();
         }
 
-        $reading = $this->latestReading($document);
+        $reading = app(DocumentWarnings::class)->latestReading($document);
         $pending = in_array($document->status, Document::PENDING_STATUSES, true);
-        $warnings = $pending ? [] : $this->warnings($document, $fields, $checks, $duplicates);
+        $warnings = $pending ? [] : $this->warnings($document, $fields);
 
         $shown = $pending ? [] : $this->signature($document, $warnings, $fields, $duplicates);
 
@@ -433,17 +433,8 @@ class DocumentReview extends Component
         $amount = fn (string $attribute, mixed $value, Closure $fail) => NumberChecks::decimal($value) === null
             ? $fail(__('Enter a number such as 1234.50.'))
             : null;
-        $date = fn (string $attribute, mixed $value, Closure $fail) => NumberChecks::date((string) $value) === null
-            ? $fail(__('Enter a valid date.'))
-            : null;
 
-        $rules = ['form.currency' => ['nullable', 'regex:/^[A-Z]{3}$/']];
-        foreach (DocumentFields::AMOUNTS as $key) {
-            $rules["form.$key"] = ['nullable', $amount];
-        }
-        foreach (DocumentFields::DATES as $key) {
-            $rules["form.$key"] = ['nullable', $date];
-        }
+        $rules = app(DocumentFields::class)->valueRules('form.');
         foreach (array_keys(DocumentFields::LINE_AMOUNTS) as $key) {
             $rules["lines.*.$key"] = ['nullable', $amount];
         }
@@ -454,77 +445,9 @@ class DocumentReview extends Component
     }
 
     /** @return list<string> */
-    private function warnings(Document $document, DocumentFields $fields, NumberChecks $checks, DuplicateFinder $duplicates): array
+    private function warnings(Document $document, DocumentFields $fields): array
     {
-        $form = $fields->cleanForm($this->form);
-        $lines = $fields->cleanLines($this->lines);
-        $reading = $this->latestReading($document);
-
-        // Nothing read and nothing typed yet: a list of missing values is only noise.
-        if ($reading === null && $document->edited_at === null && $lines === [] && $form['supplier_name'] === '' && $form['total'] === '') {
-            return [];
-        }
-
-        $warnings = $checks->run([
-            ...$form,
-            'lines' => $lines,
-            'documents_in_file' => $reading?->data['documents_in_file'] ?? 1,
-        ]);
-
-        $warnings = [...$warnings, ...$this->readingGaps($reading, $form, $lines)];
-
-        foreach ($duplicates->find($document, $fields->attributes($form)) as $match) {
-            $warnings[] = $match['reason'] === DuplicateFinder::SAME_NUMBER
-                ? __('Possible duplicate: same supplier and number as :file.', ['file' => $match['document']->original_filename])
-                : __('Possible duplicate: same supplier, date and total as :file.', ['file' => $match['document']->original_filename]);
-        }
-
-        return $warnings;
-    }
-
-    /**
-     * Things the reading held that the form cannot: these would otherwise vanish without a trace.
-     *
-     * @param  array<string, string>  $form
-     * @param  list<array<string, string>>  $lines
-     * @return list<string>
-     */
-    private function readingGaps(?DocumentExtraction $reading, array $form, array $lines): array
-    {
-        $gaps = [];
-        $unreadable = fn (mixed $value): bool => is_scalar($value) && trim((string) $value) !== '' && NumberChecks::decimal($value) === null;
-
-        foreach (DocumentFields::AMOUNTS as $key) {
-            $value = $reading?->data[$key] ?? '';
-
-            if ($form[$key] === '' && $unreadable($value)) {
-                $gaps[] = __(':field could not be read from the document (it shows “:value”).', ['field' => $key, 'value' => mb_substr((string) $value, 0, 40)]);
-            }
-        }
-
-        $due = $reading?->data['due_date'] ?? '';
-        if ($form['due_date'] === '' && is_string($due) && $due !== '' && NumberChecks::date($due) === null) {
-            $gaps[] = __('The due date could not be read from the document.');
-        }
-
-        $read = array_values($reading?->data['lines'] ?? []);
-
-        foreach (array_slice($read, 0, DocumentFields::MAX_LINES) as $index => $line) {
-            foreach (array_keys(DocumentFields::LINE_AMOUNTS) as $key) {
-                if (($lines[$index][$key] ?? null) === '' && $unreadable($line[$key] ?? '')) {
-                    $gaps[] = __('Some line amounts could not be read from the document.');
-                    break 2;
-                }
-            }
-        }
-
-        if (count($read) > DocumentFields::MAX_LINES) {
-            $gaps[] = __('The document has :count lines but only the first :max are kept. Check the rest against the original.', [
-                'count' => count($read), 'max' => DocumentFields::MAX_LINES,
-            ]);
-        }
-
-        return $gaps;
+        return app(DocumentWarnings::class)->for($document, $fields->cleanForm($this->form), $fields->cleanLines($this->lines));
     }
 
     /**
@@ -555,16 +478,5 @@ class DocumentReview extends Component
     private function document(): Document
     {
         return Document::findForOrganisation($this->organisation, $this->documentId);
-    }
-
-    /** The last successful reading, which stays available while a newer attempt runs or fails. */
-    private function latestReading(Document $document): ?DocumentExtraction
-    {
-        return DocumentExtraction::withoutGlobalScopes()
-            ->where('organisation_id', $this->organisation->id)
-            ->where('document_id', $document->id)
-            ->whereNotNull('data')
-            ->latest('id')
-            ->first();
     }
 }

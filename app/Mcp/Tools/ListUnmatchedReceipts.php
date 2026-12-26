@@ -3,10 +3,12 @@
 namespace App\Mcp\Tools;
 
 use App\Enums\McpAccess;
+use App\Mcp\Support\ReceiptPresenter;
 use App\Models\Document;
 use App\Models\InboundEmail;
 use App\Models\Organisation;
 use App\Models\User;
+use App\Models\XeroPublication;
 use App\Services\Documents\Matching\MatchCandidate;
 use App\Services\Documents\Matching\ReceiptOverview;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
@@ -19,12 +21,15 @@ use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('list_unmatched_receipts')]
-#[Description('List receipts in this app that are not attached to Xero yet, newest first, with what was read from each and the purchase it looks like. Use it to check that forwarded receipts arrived; reading can take a few minutes. A person checks and attaches them at review_url.')]
+#[Description('List receipts in this app that are not attached to Xero yet, newest first, with what was read from each, warnings, and the purchase it looks like. Use it to check that forwarded receipts arrived; reading can take a few minutes. Attach one with attach_receipt, or the user can at review_url.')]
 #[IsReadOnly]
 #[IsOpenWorld(false)]
 class ListUnmatchedReceipts extends OrganisationTool
 {
-    public function __construct(private readonly ReceiptOverview $receipts) {}
+    public function __construct(
+        private readonly ReceiptOverview $receipts,
+        private readonly ReceiptPresenter $presenter,
+    ) {}
 
     protected function requiredAccess(): McpAccess
     {
@@ -54,6 +59,12 @@ class ListUnmatchedReceipts extends OrganisationTool
             ->orderByDesc('id')
             ->paginate((int) ($input['per_page'] ?? 25), page: (int) ($input['page'] ?? 1));
 
+        $errors = XeroPublication::withoutGlobalScopes()
+            ->where('organisation_id', $organisation->id)
+            ->where('status', XeroPublication::STATUS_FAILED)
+            ->whereIn('document_id', array_column($page->items(), 'id'))
+            ->pluck('error', 'document_id');
+
         return Response::structured([
             'organisation' => ['id' => $organisation->getRouteKey(), 'name' => $organisation->name],
             'emails_needing_an_admin' => InboundEmail::withoutGlobalScopes()
@@ -64,17 +75,9 @@ class ListUnmatchedReceipts extends OrganisationTool
             'page' => $page->currentPage(),
             'pages' => $page->lastPage(),
             'receipts' => array_map(fn (Document $document): array => [
-                'file' => $document->original_filename,
-                'added_at' => $document->created_at?->toIso8601String(),
-                'added_by' => $document->source,
-                'status' => $document->statusLabel(),
-                'problem' => $document->failure_message,
-                'supplier' => $document->supplier_name,
-                'date' => $document->document_date?->toDateString(),
-                'total' => $document->total === null ? null : number_format((float) $document->total, 2, '.', ''),
-                'currency' => $document->currency_code,
+                ...$this->presenter->present($organisation, $document),
+                'attach_error' => $errors[$document->id] ?? null,
                 'looks_like' => $this->match($matches[$document->id] ?? null),
-                'review_url' => route('orgs.documents', ['organisation' => $organisation, 'open' => $document->public_id]),
             ], $page->items()),
         ]);
     }

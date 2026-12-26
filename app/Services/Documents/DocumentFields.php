@@ -6,6 +6,7 @@ use App\Models\Document;
 use App\Models\DocumentLine;
 use App\Services\Documents\Extraction\ExtractionSchema;
 use App\Services\Documents\Extraction\NumberChecks;
+use Closure;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -49,6 +50,29 @@ class DocumentFields
         }
 
         return $form;
+    }
+
+    /**
+     * Validation that refuses values which would be silently dropped when stored.
+     *
+     * @return array<string, list<mixed>>
+     */
+    public function valueRules(string $prefix = ''): array
+    {
+        $rules = [$prefix.'currency' => ['nullable', 'regex:/^[A-Z]{3}$/']];
+
+        foreach (self::AMOUNTS as $key) {
+            $rules[$prefix.$key] = ['nullable', fn (string $attribute, mixed $value, Closure $fail) => NumberChecks::decimal($value) === null
+                ? $fail(__('Enter a number such as 1234.50.'))
+                : null];
+        }
+        foreach (self::DATES as $key) {
+            $rules[$prefix.$key] = ['nullable', fn (string $attribute, mixed $value, Closure $fail) => NumberChecks::date((string) $value) === null
+                ? $fail(__('Enter a valid date.'))
+                : null];
+        }
+
+        return $rules;
     }
 
     /**

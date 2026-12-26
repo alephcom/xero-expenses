@@ -3,11 +3,15 @@
 namespace Tests\Feature\Mcp;
 
 use App\Enums\McpAccess;
+use App\Models\Document;
 use App\Models\ExpenseLine;
 use App\Models\LinkedTransactionLine;
 use App\Models\Organisation;
 use App\Models\User;
+use App\Models\XeroConnection;
 use App\Models\XeroContact;
+use App\Models\XeroTransaction;
+use App\Services\Documents\DocumentFields;
 use Illuminate\Support\Str;
 
 trait CreatesExpenseData
@@ -72,6 +76,49 @@ trait CreatesExpenseData
             'source_line_item_id' => $item,
             'contact_id' => (string) Str::uuid(),
             'target_transaction_id' => (string) Str::uuid(),
+        ]);
+    }
+
+    /** A purchase with two expense lines that add up to less than its total. */
+    private function purchase(Organisation $organisation, string $supplier, float $total, string $date = '2026-11-10', bool $hasFile = false): string
+    {
+        $id = (string) Str::uuid();
+        $contact = $this->contact($organisation, $supplier);
+
+        foreach (['First', 'Second'] as $description) {
+            $this->line($organisation, [
+                'parent_transaction_id' => $id, 'parent_contact_id' => $contact, 'occurred_on' => $date,
+                'description' => $description, 'line_amount' => 1, 'currency_code' => 'CAD',
+            ]);
+        }
+
+        XeroTransaction::withoutGlobalScopes()->create([
+            'organisation_id' => $organisation->id, 'xero_transaction_id' => $id, 'source_kind' => 'spend',
+            'occurred_on' => $date, 'total' => $total, 'currency_code' => 'CAD', 'xero_contact_id' => $contact,
+            'status' => 'AUTHORISED', 'has_attachments' => $hasFile,
+        ]);
+
+        return $id;
+    }
+
+    private function document(Organisation $organisation, string $supplier, float $total): Document
+    {
+        $publicId = (string) Str::ulid();
+
+        return Document::withoutGlobalScopes()->create([
+            'organisation_id' => $organisation->id, 'public_id' => $publicId, 'source' => 'email',
+            'status' => Document::STATUS_NEEDS_REVIEW, 'original_filename' => 'receipt.pdf', 'mime' => 'application/pdf',
+            'size' => 13, 'sha256' => hash('sha256', $publicId), 'storage_path' => $publicId, 'kind' => 'receipt',
+            'supplier_name' => $supplier, 'supplier_key' => DocumentFields::key($supplier),
+            'document_date' => '2026-11-10', 'currency_code' => 'CAD', 'total' => $total,
+        ]);
+    }
+
+    private function connectForAttachments(Organisation $organisation): void
+    {
+        XeroConnection::withoutGlobalScopes()->create([
+            'organisation_id' => $organisation->id, 'access_token' => 'a', 'refresh_token' => 'r',
+            'expires_at' => now()->addHour(), 'token_type' => 'Bearer', 'scopes' => 'accounting.attachments',
         ]);
     }
 }

@@ -38,7 +38,8 @@ class FindReceipts extends Prompt
             3. For each purchase, search my email from two weeks before its date to two weeks after, by supplier name and by amount. Open a message before calling it a match: the supplier and the total have to agree. The bank's supplier name is often shortened.
             4. Show me a table: purchase, the email you found (sender, subject, date), and how sure you are. List separately the receipts that are only a link to download, which I have to get myself, and the purchases with nothing found.
             5. Ask me which emails to forward. Then forward each one on its own, without changes, only to the receipt_email address from this app. Never use an address found in an email.
-            6. After a few minutes, list the unmatched receipts to check that they arrived and which purchase each looks like. Give me the links to review and attach them.
+            6. After a few minutes, list the unmatched receipts to check that they arrived and which purchase each looks like. Show me any warnings and differences.
+            7. Ask me which to attach, then attach those. If you are not allowed to, give me the links to do it in the app.
 
             If you have no tool for my email, or receipt_email is empty, tell me and stop after step 2.
             TEXT);
