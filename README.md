@@ -134,10 +134,11 @@ Claude's web and desktop apps connect from Anthropic's servers, so the app must 
 | Level | Allows |
 | --- | --- |
 | Off | Only the organisation's name and id, and the member's role in it |
-| Read only | Search lines and contacts, totals, sync status |
+| Read only | Search lines and contacts, totals, sync status, missing and unmatched receipts, and the address to forward receipts to |
 | Read and mark as reviewed | Also marks lines reviewed or not reviewed, in this app only |
 | Full | Also flags lines for invoicing, changes notes and starts syncs, which reach Xero |
 
+- **Missing receipts:** ask Claude to find missing receipts, or use the `find_receipts` prompt. With an email connector such as Gmail also connected, it looks for them in your mailbox and forwards the ones you agree to, to the organisation's receipt address ([setup](#receiving-receipts-by-email)). Forward from the address you sign in with. You then check and attach them in the app.
 - Assistants act as the signed-in user. Membership, role and access level are checked on every call.
 - Flagging for invoicing and changing notes return a preview first, and need a second call to apply it. The assistant is told to ask the user in between, but the app cannot check that it did.
 - Changes are listed on the dashboard and stored in `mcp_audit_entries`.

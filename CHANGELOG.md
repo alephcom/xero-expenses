@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Admin area** (`/admin`, global admins): customer and user counts, suspend and restore, open sign-up switch, invitations for new customers, access requests (moved from the dashboard), a health page with retries, and an activity log. Run `php artisan migrate` when deploying.
+- **Assistants can find missing receipts:** New `find_missing_receipts` and `list_unmatched_receipts` tools and a `find_receipts` prompt. With an email connector, Claude can look for the receipts in your mailbox and forward them to the organisation's receipt address. Attaching to Xero still happens in the app.
 - **Error tracking:** set `SENTRY_LARAVEL_DSN` to send errors to Sentry.
 
 ### Changed

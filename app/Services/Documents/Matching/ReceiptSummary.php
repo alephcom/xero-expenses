@@ -29,6 +29,19 @@ final class ReceiptSummary
     }
 
     /**
+     * Purchases with no receipt anywhere: none sent from here, none in Xero, and none waiting that looks right.
+     *
+     * @return list<string> The transactions to leave out, besides those Xero has a file for
+     */
+    public function notMissing(): array
+    {
+        return [
+            ...$this->transactionsWith(XeroPublication::STATUS_DONE, XeroPublication::STATUS_PENDING, XeroPublication::STATUS_FAILED),
+            ...$this->matchedTransactions(),
+        ];
+    }
+
+    /**
      * Documents that look like they belong to the transaction, strongest first.
      *
      * @return list<int>

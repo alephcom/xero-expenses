@@ -10,8 +10,10 @@ use App\Mcp\Prompts\BillableExpenses;
 use App\Mcp\Prompts\MonthEndReview;
 use App\Mcp\Resources\ReviewTableApp;
 use App\Mcp\Servers\ExpenseReviewServer;
+use App\Mcp\Tools\FindMissingReceipts;
 use App\Mcp\Tools\GetSyncStatus;
 use App\Mcp\Tools\ListOrganisations;
+use App\Mcp\Tools\ListUnmatchedReceipts;
 use App\Mcp\Tools\MarkLinesReviewed;
 use App\Mcp\Tools\OrganisationTool;
 use App\Mcp\Tools\RequestSync;
@@ -83,6 +85,8 @@ class McpToolsTest extends TestCase
         return [
             'search lines' => [SearchExpenseLines::class, McpAccess::Read, []],
             'review table' => [ShowReviewTable::class, McpAccess::Read, []],
+            'missing receipts' => [FindMissingReceipts::class, McpAccess::Read, []],
+            'unmatched receipts' => [ListUnmatchedReceipts::class, McpAccess::Read, []],
             'search contacts' => [SearchContacts::class, McpAccess::Read, ['name' => 'a']],
             'sync status' => [GetSyncStatus::class, McpAccess::Read, []],
             'mark reviewed' => [MarkLinesReviewed::class, McpAccess::Review, ['line_ids' => ['@line'], 'reviewed' => true]],

@@ -60,7 +60,7 @@ class ExpenseLineReviewListQuery
     /**
      * One row per purchase (spend money transaction or bill) that has at least one matching line.
      */
-    public function paginatePurchases(ExpenseLineReviewListCriteria $criteria, int $perPage = 25): LengthAwarePaginator
+    public function paginatePurchases(ExpenseLineReviewListCriteria $criteria, int $perPage = 25, ?int $page = null): LengthAwarePaginator
     {
         $direction = $this->sortDirectionSql($criteria->sortDirection);
         $aggregate = $direction === 'asc' ? 'MIN' : 'MAX';
@@ -78,7 +78,7 @@ class ExpenseLineReviewListQuery
             ->orderByRaw($sort.' '.$direction)
             ->orderBy('el.parent_transaction_id')
             ->orderBy('el.source_kind')
-            ->paginate($perPage);
+            ->paginate($perPage, page: $page);
     }
 
     /**
