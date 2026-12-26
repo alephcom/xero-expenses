@@ -9,9 +9,12 @@ use App\Models\LineReview;
 use App\Models\LinkedTransactionLine;
 use App\Models\Organisation;
 use App\Models\User;
+use App\Models\XeroAccount;
 use App\Models\XeroContact;
+use App\Models\XeroTransaction;
 use App\Support\ExpenseLineKey;
 use Closure;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -132,6 +135,64 @@ class LineReviewUpdater
         }
 
         return ['updated' => $updated, 'skipped' => $skipped];
+    }
+
+    /**
+     * Local only: the chosen account is not sent to Xero. Choosing the line's current account, or null,
+     * clears the choice.
+     *
+     * @param  ?string  $accountId  must be one of {@see self::selectableAccounts()}
+     * @return bool false when the purchase is locked and nothing changed
+     */
+    public function setAccount(Organisation $organisation, User $user, ExpenseLineKey $line, ?string $accountId): bool
+    {
+        return $this->exclusively($organisation, function () use ($organisation, $user, $line, $accountId): bool {
+            if ($this->recodingLockReason($organisation, $line) !== null) {
+                return false;
+            }
+
+            $current = ExpenseLine::withoutGlobalScopes()
+                ->where('organisation_id', $organisation->id)
+                ->where('source_kind', $line->sourceKind)
+                ->where('parent_transaction_id', $line->parentTransactionId)
+                ->where('line_item_id', $line->lineItemId)
+                ->value('account_id');
+
+            if ($accountId !== null && strcasecmp($accountId, (string) $current) === 0) {
+                $accountId = null;
+            }
+
+            $this->save($organisation, $user, $line, ['chosen_account_id' => $accountId]);
+
+            return true;
+        });
+    }
+
+    public function recodingLockReason(Organisation $organisation, ExpenseLineKey $line): ?string
+    {
+        $transaction = XeroTransaction::withoutGlobalScopes()
+            ->current()
+            ->where('organisation_id', $organisation->id)
+            ->where('xero_transaction_id', $line->parentTransactionId)
+            ->first();
+
+        return RecodingLock::reason($line->sourceKind, $transaction?->is_reconciled, $transaction?->status, $transaction?->has_payments);
+    }
+
+    /**
+     * Expense accounts a line can be coded to.
+     *
+     * @return Collection<int, XeroAccount>
+     */
+    public function selectableAccounts(Organisation $organisation): Collection
+    {
+        return XeroAccount::withoutGlobalScopes()
+            ->where('organisation_id', $organisation->id)
+            ->whereIn('type', XeroAccount::EXPENSE_TYPES)
+            ->where('is_archived', false)
+            ->orderBy('code')
+            ->orderBy('name')
+            ->get(['xero_account_id', 'code', 'name']);
     }
 
     /**

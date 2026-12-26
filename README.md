@@ -10,6 +10,7 @@ A [Laravel](https://laravel.com/) app that connects to [Xero](https://www.xero.c
 - **Connect Xero** (OAuth 2) to store API tokens per organisation; tokens are encrypted at rest.
 - **Organisations & roles:** admins connect tenants and invite reviewers by email; members only see orgs they belong to.
 - **Expense review UI:** one row per purchase with its lines and receipt status; filter, sort, and update line-level review state synced from Xero.
+- **Account coding:** choose an expense account per line, with suggestions from the supplier's history. Saved in the app only; reconciled items are left alone.
 - **Receipts:** upload or email them, have them read, and attach them to the matching purchase in Xero.
 - **AI assistants** can search and review expenses through an optional [MCP server](#ai-assistants-mcp).
 - **Background sync** via the database queue (`SyncXeroOrganisationJob`), with authorization re-checked when the job runs.
