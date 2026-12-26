@@ -61,11 +61,7 @@
             </li>
         </ul>
 
-        <p class="mt-10 border-t border-white/10 pt-8 text-sm text-champagne/50">
-            {{ __('You will need Xero API credentials and a matching redirect URI in your environment before connecting tenants.') }}
-        </p>
-
-        <div class="mt-8 flex flex-wrap items-center gap-4">
+        <div class="mt-10 flex flex-wrap items-center gap-4 border-t border-white/10 pt-8">
             @auth
                 <a
                     href="{{ url('/dashboard') }}"
