@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Expenses and receipts are one workspace:** The expense list has one row per purchase with its lines underneath and a Receipt column. Opening a purchase shows its receipt and line settings beside the list. The Documents page is now the **Unmatched receipts** tab. **Attach** replaces the separate "Mark as ready" then "Attach" steps. You can add a receipt from a purchase, search for a purchase to match by hand, and reject a suggestion with **Not this one**. Run `php artisan migrate` when deploying.
+
 ### Security
 
 - **Dependency updates:** Upgraded Composer and npm packages with known advisories, including Laravel 13.49, Livewire 3.8, Guzzle 7.19, league/commonmark, Symfony 7.4, Vite and axios 1.22, without new major versions of direct dependencies.

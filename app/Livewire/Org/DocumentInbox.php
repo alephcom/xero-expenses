@@ -2,50 +2,62 @@
 
 namespace App\Livewire\Org;
 
+use App\Livewire\Concerns\SyncsFromXero;
+use App\Livewire\Concerns\UploadsReceipts;
 use App\Models\Document;
 use App\Models\InboundAddress;
 use App\Models\InboundEmail;
 use App\Models\Organisation;
 use App\Models\SyncRun;
-use App\Services\Documents\DocumentStore;
 use App\Services\Documents\Extraction\DocumentExtractor;
-use App\Services\Documents\Extraction\QueueExtraction;
-use App\Services\Documents\UnsupportedDocumentException;
+use App\Services\Documents\Matching\ReceiptOverview;
 use App\Support\OrganisationContext;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\On;
+use Livewire\Attributes\Url;
 use Livewire\Component;
-use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
-use Livewire\WithFileUploads;
 use Livewire\WithPagination;
-use Throwable;
 
 #[Layout('layouts.app')]
 class DocumentInbox extends Component
 {
     use AuthorizesRequests;
-    use WithFileUploads;
+    use SyncsFromXero;
+    use UploadsReceipts;
     use WithPagination;
 
-    public const MAX_FILES = 10;
+    public const SHOW = ['unattached', 'attached', 'all'];
 
     public Organisation $organisation;
 
-    /** @var array<int, TemporaryUploadedFile> */
-    public array $files = [];
+    #[Url(except: 'unattached')]
+    public string $show = 'unattached';
 
-    /**
-     * One entry per file in the last upload, so nothing disappears without an explanation.
-     *
-     * @var list<array{name: string, outcome: string, message: string, id: ?string}>
-     */
-    public array $results = [];
+    /** The receipt shown in the side panel. */
+    #[Url(as: 'open', except: '')]
+    public string $openDocument = '';
 
-    public function mount(Organisation $organisation): void
+    public function mount(Organisation $organisation, ?string $document = null): void
     {
         $this->authorize('view', $organisation);
         OrganisationContext::set($organisation->id);
         $this->organisation = $organisation;
+
+        if ($document !== null) {
+            $this->openDocument = $document;
+        }
+
+        // Also refuses another organisation's document, from the path or the query string.
+        if ($this->openDocument !== '') {
+            $this->openDocument = Document::findForOrganisation($organisation, $this->openDocument)->public_id;
+        }
+
+        $this->activeSyncRunId = SyncRun::withoutGlobalScopes()
+            ->where('organisation_id', $organisation->id)
+            ->whereIn('status', [SyncRun::STATUS_QUEUED, SyncRun::STATUS_RUNNING])
+            ->latest('id')
+            ->value('id');
     }
 
     public function hydrate(): void
@@ -59,57 +71,59 @@ class DocumentInbox extends Component
         OrganisationContext::set(null);
     }
 
-    public function save(DocumentStore $store): void
+    public function open(string $publicId): void
     {
-        $this->authorize('manageDocuments', $this->organisation);
-        $this->results = [];
+        $this->openDocument = Document::findForOrganisation($this->organisation, $publicId)->public_id;
+    }
 
-        $this->validate(
-            [
-                'files' => ['required', 'array', 'max:'.self::MAX_FILES],
-                'files.*' => ['file', 'max:'.DocumentStore::MAX_KILOBYTES],
-            ],
-            [
-                'files.required' => __('Choose at least one file.'),
-                'files.max' => __('Upload at most :max files at a time.'),
-                'files.*.max' => __('Each file must be 25 MB or smaller.'),
-            ],
-        );
+    public function closePanel(): void
+    {
+        $this->openDocument = '';
+    }
 
-        foreach ($this->files as $file) {
-            $name = $file->getClientOriginalName();
-
-            try {
-                $result = $store->storeUpload($this->organisation, $file, auth()->user());
-
-                if (! $result->duplicate) {
-                    app(QueueExtraction::class)($result->document);
-                }
-                $this->results[] = [
-                    'name' => $name,
-                    'outcome' => $result->duplicate ? 'duplicate' : 'stored',
-                    'message' => $result->duplicate ? __('Already uploaded.') : __('Uploaded.'),
-                    'id' => $result->document->public_id,
-                ];
-            } catch (UnsupportedDocumentException $e) {
-                $this->results[] = ['name' => $name, 'outcome' => 'failed', 'message' => $e->getMessage(), 'id' => null];
-            } catch (Throwable $e) {
-                report($e);
-                $this->results[] = ['name' => $name, 'outcome' => 'failed', 'message' => __('Could not be saved. Please try again.'), 'id' => null];
-            }
-        }
-
-        $this->reset('files');
+    public function updatedShow(): void
+    {
+        $this->show = in_array($this->show, self::SHOW, true) ? $this->show : 'unattached';
         $this->resetPage();
+    }
+
+    #[On('receipts-changed')]
+    #[On('match-dismissed')]
+    public function refreshReceipts(): void {}
+
+    protected function uploaded(): void
+    {
+        $this->resetPage();
+    }
+
+    protected function syncRange(): array
+    {
+        return [now()->subDays(90)->toDateString(), now()->toDateString()];
+    }
+
+    protected function syncReturnUrl(): string
+    {
+        return route('orgs.documents', $this->organisation);
     }
 
     public function render()
     {
         Document::failStale($this->organisation->id);
 
+        $receipts = app(ReceiptOverview::class)->for($this->organisation->id);
+
+        $documents = match ($this->show) {
+            'attached' => Document::withoutGlobalScopes()->where('organisation_id', $this->organisation->id)
+                ->whereNotIn('id', Document::unattached($this->organisation->id)->select('id')),
+            'all' => Document::withoutGlobalScopes()->where('organisation_id', $this->organisation->id),
+            default => Document::unattached($this->organisation->id),
+        };
+
         return view('livewire.org.document-inbox', [
-            'documents' => Document::withoutGlobalScopes()
-                ->where('organisation_id', $this->organisation->id)
+            'matches' => $receipts->best,
+            'unmatchedCount' => Document::unattached($this->organisation->id)->count(),
+            'current' => $this->openDocument !== '' ? Document::findForOrganisation($this->organisation, $this->openDocument) : null,
+            'documents' => $documents
                 ->with(['uploader', 'publication' => fn ($q) => $q->withoutGlobalScopes()->where('organisation_id', $this->organisation->id)])
                 ->orderByDesc('id')
                 ->paginate(25),

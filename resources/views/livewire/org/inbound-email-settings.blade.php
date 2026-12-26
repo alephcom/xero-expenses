@@ -3,7 +3,7 @@
         <div class="max-w-7xl mx-auto py-6 px-4 sm:px-6 lg:px-8 flex flex-col gap-4 sm:flex-row sm:justify-between sm:items-center">
             <h2 class="font-semibold text-xl text-gray-800 leading-tight">{{ __('Email receipts') }} — {{ $organisation->name }}</h2>
             <a href="{{ route('orgs.documents', $organisation) }}" wire:navigate class="inline-flex justify-center items-center px-4 py-2 bg-white border border-gray-300 rounded-md font-semibold text-xs text-gray-700 uppercase tracking-widest shadow-sm hover:bg-gray-50">
-                {{ __('Documents') }}
+                {{ __('Receipts') }}
             </a>
         </div>
     </header>

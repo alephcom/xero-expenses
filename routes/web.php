@@ -6,7 +6,6 @@ use App\Http\Controllers\DocumentFileController;
 use App\Http\Controllers\Xero\XeroCallbackController;
 use App\Http\Controllers\XeroOAuthController;
 use App\Livewire\Org\DocumentInbox;
-use App\Livewire\Org\DocumentReview;
 use App\Livewire\Org\ExpenseLineReview;
 use App\Livewire\Org\InboundEmailSettings;
 use App\Queries\ExpenseReview\OrganisationExpenseTotalsQuery;
@@ -56,7 +55,7 @@ Route::middleware(['auth'])->group(function (): void {
 
     Route::middleware('org.member')->prefix('/orgs/{organisation}/documents')->group(function (): void {
         Route::get('/', DocumentInbox::class)->name('orgs.documents');
-        Route::get('/{document}', DocumentReview::class)->name('orgs.documents.show');
+        Route::get('/{document}', DocumentInbox::class)->name('orgs.documents.show');
         Route::get('/{document}/file', DocumentFileController::class)->name('orgs.documents.file');
     });
 

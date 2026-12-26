@@ -14,5 +14,13 @@ readonly class ExpenseLineReviewListCriteria
         public string $search,
         public string $sortColumn,
         public string $sortDirection,
+        /** @var list<string>|null Only these transactions, when not null */
+        public ?array $onlyTransactions = null,
+        /** @var list<string> */
+        public array $exceptTransactions = [],
+        /** Also require that Xero has a file on the transaction (true) or has none (false). */
+        public ?bool $hasFileInXero = null,
+        /** @var list<string> Transactions that pass the file test whatever Xero says */
+        public array $alsoTransactions = [],
     ) {}
 }

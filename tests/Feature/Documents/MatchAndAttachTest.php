@@ -3,7 +3,7 @@
 namespace Tests\Feature\Documents;
 
 use App\Jobs\AttachDocumentJob;
-use App\Livewire\Org\DocumentMatches;
+use App\Livewire\Org\DocumentReview;
 use App\Models\Document;
 use App\Models\Organisation;
 use App\Models\User;
@@ -190,11 +190,11 @@ class MatchAndAttachTest extends TestCase
     {
         Queue::fake();
         $transaction = $this->transaction(contact: 'IKEA Canada');
-        $parameters = ['organisation' => $this->organisation, 'documentId' => $this->document->public_id];
+        $parameters = ['organisation' => $this->organisation, 'document' => $this->document->public_id];
 
-        Livewire::actingAs(User::factory()->create())->test(DocumentMatches::class, $parameters)->assertForbidden();
+        Livewire::actingAs(User::factory()->create())->test(DocumentReview::class, $parameters)->assertForbidden();
 
-        Livewire::actingAs($this->user)->test(DocumentMatches::class, $parameters)
+        Livewire::actingAs($this->user)->test(DocumentReview::class, $parameters)
             ->assertSee('Suggested')
             ->call('attach', $transaction->xero_transaction_id)
             ->assertSee('Attaching to Xero');
