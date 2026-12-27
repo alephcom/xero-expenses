@@ -79,9 +79,7 @@ class XeroSsoController extends Controller
 
         if ($user === null) {
             if (! $this->canProvisionNewUserViaSso($request, $claims['email'])) {
-                return redirect()->route('login')->withErrors([
-                    'xero' => __('New sign-ups are disabled for this application. Contact an administrator if you need access.'),
-                ]);
+                return redirect()->route('login')->withErrors(['xero' => $this->signupRefusedMessage($request, $claims['email'])]);
             }
 
             $user = User::query()->create([
@@ -159,6 +157,27 @@ class XeroSsoController extends Controller
         $invitation = Invitation::findValidByPlainToken($plain);
 
         return $invitation !== null && Str::lower($invitation->email) === Str::lower($email);
+    }
+
+    /** Tells an invitee what went wrong, rather than only that sign-ups are closed. */
+    private function signupRefusedMessage(Request $request, string $email): string
+    {
+        $plain = $request->session()->get('post_sso_invitation_plain');
+        if (is_string($plain) && $plain !== '') {
+            $invitation = Invitation::findValidByPlainToken($plain);
+            if ($invitation === null) {
+                return __('That invitation is no longer valid. Ask for a new one.');
+            }
+
+            if (Str::lower($invitation->email) !== Str::lower($email)) {
+                return __('Your invitation was sent to :invited, but Xero signed you in as :signed. Ask for a new invitation to :signed, or sign in to Xero with :invited.', [
+                    'invited' => $invitation->email,
+                    'signed' => $email,
+                ]);
+            }
+        }
+
+        return __('New sign-ups are disabled for this application. If you were invited, open the link in your invitation email. Otherwise, contact an administrator.');
     }
 
     private function tryCompleteInvitationAfterSso(Request $request, User $user): ?RedirectResponse

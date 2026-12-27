@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Clearer invitation sign-in errors:** If an invitee signs in with a Xero account that has a different email, the message now names both addresses instead of only saying sign-ups are disabled.
+
 ### Added
 
 - **Account picker with suggestions:** Choose an expense account for a line, with a suggestion from how that supplier's other purchases are coded. Choices are saved in the app only and are not sent to Xero. Reconciled spend and bills with payments are locked. Run `php artisan migrate` when deploying, then sync.

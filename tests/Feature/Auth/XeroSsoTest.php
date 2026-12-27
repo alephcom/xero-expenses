@@ -302,7 +302,8 @@ class XeroSsoTest extends TestCase
             'post_sso_invitation_plain' => $created['plain_token'],
         ])
             ->get(route('xero.callback', ['code' => 'c', 'state' => 'ok']))
-            ->assertRedirect(route('login'));
+            ->assertRedirect(route('login'))
+            ->assertSessionHasErrors(['xero' => 'Your invitation was sent to invited@example.com, but Xero signed you in as someone-else@example.com. Ask for a new invitation to someone-else@example.com, or sign in to Xero with invited@example.com.']);
 
         $this->assertGuest();
         $this->assertFalse(User::query()->where('email', 'someone-else@example.com')->exists());
